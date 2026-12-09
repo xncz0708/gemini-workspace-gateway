@@ -1,50 +1,62 @@
-# Gemini Workspace Gateway
+# Gemini Workspace Gateway（简体中文）
 
-**[English](./README.md) · [简体中文](./README.zh-CN.md)**
+**[返回中英双语首页 README.md](./README.md) · [English Section](./README.md#english)**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Node.js >= 22.19](https://img.shields.io/badge/node-%3E%3D22.19-339933.svg)](https://nodejs.org)
-
-**面向 WSL2 + Windows 的网页版 Google Gemini 轻量化单入口 MCP 网关：一套 OAuth 入口同时打通本地代码/命令执行、内置极简可扩展 Windows 桌面控制桥与官方 Antigravity CLI（`agy`）异步派活。**
-
-> **上游致谢**：本项目基于 [`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space)（MIT）二次开发，内置 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)（MIT）高吞吐批量工具，同时支持通过 `mcp_backends.json` 随时聚合任意外部 stdio / HTTP / SSE MCP 服务。
-
----
-
-## 核心特性
-
-在保留上游 **Gemini Workspace** 原生能力（5 个确定性 `agy` 工具、5 个 `agy-fast` 批量工具、45 秒智能 hold、Gemini Task 多子代理隔离、Code Mode VM、本地 Skills 注入、OAuth 2.1 与 `/web/` 审计面板、stdio 入口）的基础上，本网关提供：
-
-1. **多后端 MCP 聚合与白名单门禁（`src/mcp-backends.ts`）**
-   - 在同一个 OAuth 保护的 `/mcp` 入口后方按需聚合任意数量的外部 MCP 服务（`stdio` / `http` / `sse`），未启用项设 `"enabled": false` 占 **0 内存**。
-   - 严格实行 **白名单（`expose`）+ 硬屏蔽（`deny`）+ 分工具打标（`toolLabels`）**，子进程自动清空代理变量并自动通过 `WSLENV` 透传自定义环境变量，空闲 60 分钟自动回收。
-
-2. **内置极简可扩展 Windows 桌面桥（`bridge/desktop_mcp.py`）**
-   - **超轻量依赖**：仅依赖 `mcp`、`mss`、`Pillow`、`pyautogui`、`pywin32` 5 个包（无 FastAPI/Uvicorn 重型框架），独立极简 `.venv` 即可运行。
-   - **内存直出压缩 JPEG**：通过 `mss` 抓屏并在内存直接缩放编码为 JPEG（最长边 ≤ 1280px、质量 75%），同时保留原始物理分辨率坐标，省去 PNG 往返与二次子进程冷启动，截屏响应压至数十至百毫秒级。
-   - **14 核心 + 8 可选懒加载系统工具**：默认开放 14 个核心桌面 I/O 工具；8 个常用系统工具（窗口最大化/最小化、硬件遥测、桌面通知、系统设置、WMI 亮度、语音播报）函数内懒加载且默认注释关闭，不开占 0 内存，取消注释重启即用。
-   - **插件热发现（`bridge/plugins/`）**：随时往 `bridge/plugins/`（或自定义 `GEMINI_WORKSPACE_BRIDGE_PLUGINS` / `--plugins-dir` 目录）丢入带 `register(mcp)` 的 `.py` 脚本并加进 `expose` 白名单即可扩展新工具，无需修改核心代码。
-
-3. **官方 Antigravity CLI 异步派活（`src/agy-dispatch.ts`）与旁路拦截（`src/agy-invocation-guard.ts`）**
-   - `dispatch_to_agy` / `check_agy_task`：支持最长 45s 服务端长轮询（`wait_s`）、5 分钟 SWR 配额保险丝（≤5% 拒派）、最多 3 路并发 `.docx` 自动 pandoc 转纯文本、超长 Prompt 自动落盘与结束自动清理。
-   - 旁路拦截器精确阻止 `run_command` 直接调用 `agy` / `agy.exe`，同时正常放行含 `"agy"` 的合法文件路径。
-
-4. **生产级稳定性与低占用设计**
-   - **僵尸 PTY 自动回收**：非 daemon 后台命令连续 15 分钟无新输出自动终止进程组并回收会话（可通过 `GEMINI_WORKSPACE_TASK_IDLE_MS` 调整）。
-   - **磁盘与日志自维护**：自动清理 7 天以上的 `agy-home/brain/*` 旧输出目录，每 30 分钟及退出时执行 SQLite `WAL TRUNCATE` checkpoint，`/healthz` 成功探活免刷日志。
-   - **WSL2 原生盘提速 + 轻量自愈**：`scripts/sync-runtime.sh` 将产物同步至 WSL 原生 ext4 运行（冷启 ~19s → ~0.25s）；`deploy/stack-guard/` 提供 60 秒间隔轻量 Python 巡检脚本（标准库 `urllib` 零 `curl` 派生、单次 Tailscale 状态复用、状态变更才写盘）。
+[![Node.js >= 22.19](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
+[![MCP Protocol](https://img.shields.io/badge/Protocol-MCP%20%2B%20OAuth%202.1-6B4FBB.svg)](https://modelcontextprotocol.io/)
+[![Tests: 58/58](https://img.shields.io/badge/Tests-58%2F58%20Passing-brightgreen.svg)](./package.json)
+[![Code Mode](https://img.shields.io/badge/Code%20Mode-128--512%20Calls-FF6F00.svg)](./README.md)
 
 ---
 
-## 总体架构
+## 简体中文
+
+**面向 Google Gemini 网页端的轻量级 WSL2 + Windows 单入口 MCP 总网关** —— 将原生 Antigravity 风格本地编码与批量工具、MCP 只读注解降弹窗、高吞吐 Code Mode 沙盒编排、内置极简可扩展 Windows 桌面 GUI 桥、任意外部 MCP 后端聚合以及官方 Antigravity CLI（`agy`）异步只读派活，统一收口到同一个 OAuth 2.1 `/mcp` 端点（同时支持本地 `stdio` 模式）。
+
+> **上游致谢**：本项目基于 [`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space)（MIT）二次开发，内置 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)（MIT）高吞吐批量工具，同时支持通过 `mcp_backends.json` 随时聚合任意外部 `stdio` / `http` / `sse` MCP 服务。
+
+### 核心能力
+
+在上游 **Gemini Workspace** 原有能力（5 个原生 `agy` 工具、5 个 `agy-fast` 批量工具、45 秒智能长持、多子代理会话隔离、Code Mode 沙盒、本地 Skills 注入、OAuth 2.1 + `/web/` 审计后台与 `stdio` 模式）的基础上，本网关新增并增强了以下六大核心模块：
+
+1. **MCP 工具只读注解降弹窗（`src/tool-annotations.ts`、`src/server.ts`、`src/stdio-server.ts`）**
+   - 完整补齐 MCP 规范中的 `annotations` 元数据，并同步打通 **HTTP `/mcp`（Gemini 网页端）** 与 **`stdio`** 双入口。
+   - **纯只读工具**（文件读取、搜索、截图、窗口查询、任务轮询等）默认标注 `readOnlyHint: true, destructiveHint: false`，显著降低客户端对只读操作的反复审批弹窗；如需恢复严格弹窗，设置 `GEMINI_WORKSPACE_STRICT_READ_PROMPTS=1` 即可。
+   - **安全本地 UI 工具**标注 `destructiveHint: false`，文件写改与命令执行类工具严格保留 `readOnlyHint: false`。
+
+2. **高吞吐 Code Mode 沙盒全工具编排（`src/code-mode.ts`、`src/agy-bridge.ts`）**
+   - 单次 `execute` 脚本内允许调用的工具次数上限从 `64` 翻倍至 **`128`**，可通过 `GEMINI_WORKSPACE_CODE_MODE_MAX_CALLS` 最高上调至 **`512`**，大幅减少多轮对话往返。
+   - 沙盒内除原有 5 个核心工具外，现已直接开放全部 `agy-fast` 批量工具（`batch_search`、`apply_edits`、`read_slices`、`quick_outline`、`run_checks`）、异步派活工具（`dispatch_to_agy`、`check_agy_task`）以及 **`tools.call(toolName, args)`**，可在单次脚本中混合编排并聚合桌面桥与任意外部 MCP 插件结果。
+
+3. **多后端 MCP 聚合与细粒度安全控制（`src/mcp-backends.ts`）**
+   - 将任意数量的外部 MCP 服务（`stdio` / `http` / `sse`）聚合到同一个 OAuth 2.1 保护的 `/mcp` 端点，支持严格**白名单（`expose`）+ 黑名单（`deny`）**以及逐工具备注标签（`toolLabels`）。
+   - 自动清理代理环境变量，通过 `WSLENV` 跨 WSL2 → Windows 透传后端环境变量，支持空闲自动回收（`idleRecycleMs`，默认 60 分钟），并对超大 PNG 截图自动压缩（若后端直接输出 JPEG 则零二次转码）。
+
+4. **内置极简可扩展 Windows 桌面桥（`bridge/desktop_mcp.py`）**
+   - **零重型依赖**：仅依赖 `mcp`、`mss`、`Pillow`、`pyautogui`、`pywin32`（不含 FastAPI/Uvicorn 等 Web 栈），独立 `.venv` 轻量化常驻。
+   - **内存直出压缩 JPEG**：通过 `mss` 截屏后直接在内存中编码为 `<= 1280px`、质量 `Q=75` 的 JPEG，同时保留精确物理屏幕坐标（无 PNG 落盘往返与二次 Python 进程派生）。
+   - **14 核心 + 8 可选懒加载工具**：默认启用截图、鼠标、键盘、窗口、剪贴板等 14 个核心桌面工具；窗口最小化/最大化、系统遥测、桌面通知、Windows 设置、WMI 亮度调节与 SAPI5 语音播报等 8 个工具按需解注，未启用占 0 开销。
+   - **插件目录热发现（`bridge/plugins/`）**：将任意导出 `register(mcp)` 的 `*.py` 文件放入 `bridge/plugins/`（或通过 `GEMINI_WORKSPACE_BRIDGE_PLUGINS` / `--plugins-dir` 指向私有目录），并在 `mcp_backends.json` 白名单中放行即可零改源码扩展新工具。
+
+5. **异步官方 Antigravity CLI 派活（`src/agy-dispatch.ts`）与旁路拦截器（`src/agy-invocation-guard.ts`）**
+   - `dispatch_to_agy` + `check_agy_task`：后台异步只读派活，支持服务端长轮询（`wait_s` 最高 45 秒）、SWR 配额熔断（`<= 5%` 自动保护）、`pandoc` 并行 `.docx` 转纯文本预处理（最高 3 并发），以及超长提示词（> 6,000 字符）自动临时文件落盘与事后清理。
+   - 旁路拦截器自动阻断在 `run_command` 中直接调用 `agy` / `agy.exe`，同时放行仅路径名包含 `agy` 的常规命令。
+
+6. **生产级低占用、防泄漏与自愈守护（`src/`、`deploy/`、`scripts/`）**
+   - **僵尸 PTY 自动回收**：非 daemon 的后台 `run_command` 任务若连续 15 分钟无输出（`GEMINI_WORKSPACE_TASK_IDLE_MS`），自动按进程组终止并释放资源。
+   - **磁盘与日志有界化**：自动清理超过 7 天的 `agy-home/brain/*` 目录，每 30 分钟及关机时执行 SQLite WAL `TRUNCATE` 检查点，并抑制高频 `/healthz` 访问日志刷屏。
+   - **WSL2 原生盘提速 + 60s 轻守护**：`scripts/sync-runtime.sh` 将构建产物同步到 WSL 原生 ext4（冷启 ~19s → ~0.25s）；`deploy/stack-guard/` 提供纯标准库 `urllib` 编写的 60 秒自愈巡检脚本（零 `curl` 派生、单次 Tailscale 状态复用）与 `systemd` 定时器。
+
+### 架构总览
 
 ```mermaid
 flowchart LR
   Web["Gemini 网页端 / Gemini Task\n(HTTPS OAuth 2.1)"] --> Funnel["Tailscale Funnel / HTTPS 隧道"]
-  Funnel --> GW["Gemini Workspace Gateway\n(WSL2 原生盘运行 :7676)"]
+  Funnel --> GW["Gemini Workspace Gateway\n(WSL2 ext4 运行 :7676 · MCP Annotations)"]
 
   subgraph LegA["腿 A · 网关原生工具（15 个）"]
-    Core["5 核心 agy 工具\n+ 5 agy-fast 批量工具\n+ 3 Code Mode 工具"]
+    Core["5 核心 agy 工具\n+ 5 agy-fast 批量工具\n+ 3 Code Mode 工具 (128-512 calls)"]
     Dispatch["dispatch_to_agy / check_agy_task\n(异步派活 + 长轮询 + 配额熔断)"]
     Guard["旁路拦截器\n(禁止 run_command 直调 agy)"]
   end
@@ -61,50 +73,46 @@ flowchart LR
   GW -. "enabled: false 占 0 内存" .-> Extra
 ```
 
-详细架构与从零部署步骤见：
-- [`docs/architecture.md`](./docs/architecture.md)
-- [`docs/setup-wsl-windows.md`](./docs/setup-wsl-windows.md)
+详细架构与从零部署步骤见：[`docs/architecture.md`](./docs/architecture.md) · [`docs/setup-wsl-windows.md`](./docs/setup-wsl-windows.md)
 
----
+### 常用环境变量速查（`.env.example`）
 
-## 快速上手（WSL2 + Windows）
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `GEMINI_WORKSPACE_CODE_MODE` | `1` | 启用/关闭 Code Mode（`execute` / `poll_execution` / `cancel_execution`） |
+| `GEMINI_WORKSPACE_CODE_MODE_MAX_CALLS` | `128` | 单次 `execute` 脚本内允许的最大工具调用次数（范围 `16`–`512`） |
+| `GEMINI_WORKSPACE_STRICT_READ_PROMPTS` | `0` | 设为 `1` 时对纯只读文件/检索工具也恢复客户端确认弹窗 |
+| `GEMINI_WORKSPACE_TASK_IDLE_MS` | `900000` | 非 daemon 后台命令无输出自动回收超时（毫秒，默认 15 分钟） |
+| `GEMINI_WORKSPACE_BACKENDS` | `~/.gemini-workspace/mcp_backends.json` | 多后端聚合与工具白名单配置文件路径 |
+| `GEMINI_WORKSPACE_BRIDGE_PLUGINS` | 空 | 指向私有桌面桥插件目录（自动加载带 `register(mcp)` 的 `*.py`） |
+| `GEMINI_WORKSPACE_AGY_EXE` | — | WSL 视角的官方 `agy.exe` 路径 |
+| `GEMINI_WORKSPACE_AGY_MAX_JOBS` | `2` | 后台 `dispatch_to_agy` 最大并发任务数（`1`–`4`） |
 
-### 1. 构建与测试网关（WSL2）
+### 快速上手（WSL2 + Windows）
 
 ```bash
+# 1. 在 WSL2 中克隆、校验并构建网关（58/58 单元测试）
 git clone https://github.com/xncz0708/gemini-workspace-gateway.git
 cd gemini-workspace-gateway
 pnpm install
-pnpm typecheck
-pnpm test
-pnpm build
-```
+pnpm typecheck && pnpm test && pnpm build
 
-### 2. 为内置极简桌面桥建独立环境（Windows）
-
-```powershell
+# 2. 在 Windows 中为内置桌面桥创建轻量虚拟环境
 cd C:\path\to\gemini-workspace-gateway\bridge
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
-```
 
-### 3. 初始化配置并同步到 WSL 原生盘
-
-```bash
+# 3. 在 WSL2 初始化配置、核验路径并同步至原生 ext4 运行盘
 ./bin/gemini-workspace.js init --public-url https://your-machine.your-tailnet.ts.net:8443
 cp config/mcp_backends.example.json ~/.gemini-workspace/mcp_backends.json
 cp .env.example ~/.gemini-workspace/gateway.env
-# 按本机路径修改 mcp_backends.json 与 gateway.env
-
 node scripts/check-accounting.mjs ~/.gemini-workspace/mcp_backends.json --check-paths
 bash scripts/sync-runtime.sh
 ```
 
-按 [`docs/setup-wsl-windows.md`](./docs/setup-wsl-windows.md) 安装 `systemd` 服务与可选自愈守护，并在 **Gemini 网页端 → 自定义 → Connectors → + Custom** 添加 `https://your-machine.your-tailnet.ts.net:8443/mcp` 即可。
+随后按 [`docs/setup-wsl-windows.md`](./docs/setup-wsl-windows.md) 安装 `systemd` 服务与可选 60s 自愈守护，并在 **Gemini 网页端 → 自定义 → Connectors → + Custom** 添加 `https://your-machine.your-tailnet.ts.net:8443/mcp` 即可。
 
----
-
-## 开源协议与致谢
+### 开源协议与致谢
 
 - 本项目采用 **[MIT License](./LICENSE)** 开源。
 - 核心服务与 OAuth/MCP 底座：[`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space)（MIT）
