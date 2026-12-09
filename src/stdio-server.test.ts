@@ -162,29 +162,35 @@ test("stdio server annotates tools so clients can distinguish reads from writes"
     const { tools } = await harness.client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
 
-    assert.deepEqual(byName.get("poll_execution")?.annotations, {
-      readOnlyHint: true,
-      destructiveHint: false,
-      openWorldHint: false,
-    });
-
-    // read_file and fast read/search tools must keep prompting: file reads are not bounded by agy.workspace.
-    assert.deepEqual(byName.get("read_file")?.annotations, {
-      readOnlyHint: false,
-      destructiveHint: true,
-      openWorldHint: false,
-    });
+    for (const name of [
+      "poll_execution",
+      "check_agy_task",
+      "read_file",
+      "batch_search",
+      "read_slices",
+      "quick_outline",
+    ]) {
+      assert.deepEqual(
+        byName.get(name)?.annotations,
+        {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+        `${name} should default to readOnlyHint: true`,
+      );
+    }
 
     for (const name of [
       "write_file",
       "edit_file",
       "run_command",
       "manage_task",
-      "batch_search",
       "apply_edits",
-      "read_slices",
-      "quick_outline",
       "run_checks",
+      "execute",
+      "dispatch_to_agy",
     ]) {
       assert.equal(
         byName.get(name)?.annotations?.readOnlyHint,

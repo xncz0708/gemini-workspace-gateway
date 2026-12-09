@@ -39,10 +39,6 @@ async function main(): Promise<void> {
   const bridge = new AgyBridge(config.agy, logging);
   await bridge.start();
 
-  const codeMode = config.codeMode.enabled
-    ? new CodeModeManager(bridge, config.agy.holdMs)
-    : undefined;
-
   const loadedBackends = config.backends.enabled
     ? McpBackends.loadConfig(config.backends.configPath)
     : { definitions: [] };
@@ -51,6 +47,10 @@ async function main(): Promise<void> {
     defaultTimeoutMs: loadedBackends.defaultTimeoutMs,
     idleRecycleMs: loadedBackends.idleRecycleMs,
   });
+
+  const codeMode = config.codeMode.enabled
+    ? new CodeModeManager(bridge, config.agy.holdMs, backends)
+    : undefined;
 
   const server = createStdioMcpServer({
     config,

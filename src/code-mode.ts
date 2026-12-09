@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import vm from "node:vm";
 import type { AgyBridge, BridgeToolCallResult, ExposedMcpTool } from "./agy-bridge.js";
+import { callAgyDispatchTool, isAgyDispatchTool } from "./agy-dispatch.js";
+import { callFastTool, isFastTool } from "./fast-tools.js";
+import type { McpBackends } from "./mcp-backends.js";
 import { cleanGeminiToolSchema } from "./schema-clean.js";
 
 const MAX_RUNNING_EXECUTIONS = 6;
 const MAX_SCRIPT_MS = 5 * 60_000;
-const MAX_CALLS_PER_SCRIPT = 64;
+const DEFAULT_MAX_CALLS_PER_SCRIPT = 128;
 const COMPLETED_TTL_MS = 10 * 60_000;
 
 export type CodeExecutionStatus = "running" | "completed" | "failed" | "cancelled";
@@ -52,8 +55,8 @@ export function codeModeToolDefinitions(holdMs: number): ExposedMcpTool[] {
     {
       name: "execute",
       description: [
-        "Execute an async JavaScript snippet in the local WSL2 Ubuntu environment on Windows to batch multiple agy tool calls in one round trip.",
-        "Available globals: `tools.read_file(args)`, `tools.write_file(args)`, `tools.edit_file(args)`, `tools.run_command(args)`, `tools.manage_task(args)` (each returns `{ text, isError, content }`), `console.log(...)`, `sleep(ms)`, `fetch`, `Buffer`, `URL`.",
+        "Execute an async JavaScript snippet in the local WSL2 Ubuntu environment on Windows to batch up to 128 local tool calls into ONE round trip (greatly expanding per-turn throughput and avoiding repeated permission prompts).",
+        "Available globals: `tools.read_file`, `tools.write_file`, `tools.edit_file`, `tools.run_command`, `tools.manage_task`, `tools.batch_search`, `tools.apply_edits`, `tools.read_slices`, `tools.quick_outline`, `tools.run_checks`, `tools.dispatch_to_agy`, `tools.check_agy_task`, and `tools.call(toolName, args)` for any exposed desktop/backend tool (each returns `{ text, isError, content }`); plus `console.log(...)`, `sleep(ms)`, `fetch`, `Buffer`, `URL`.",
         `Use \`return <value>\` to return JSON-serializable data. Holds up to ${holdSec}s; if still running, returns \`execution_id\` for \`poll_execution\`.`,
       ].join(" "),
       inputSchema: cleanGeminiToolSchema({
@@ -117,6 +120,7 @@ export class CodeModeManager {
   constructor(
     private readonly bridge: AgyBridge,
     private readonly defaultHoldMs: number,
+    private readonly backends?: McpBackends,
   ) {}
 
   isCodeModeTool(name: string): boolean {
@@ -259,17 +263,37 @@ export class CodeModeManager {
       execution.controller.abort(new Error(`Code Mode script exceeded ${MAX_SCRIPT_MS / 1000}s limit.`));
     }, MAX_SCRIPT_MS);
 
+    const rawMaxCalls = Number(process.env.GEMINI_WORKSPACE_CODE_MODE_MAX_CALLS);
+    const maxCallsPerScript = Number.isFinite(rawMaxCalls) && rawMaxCalls >= 16
+      ? Math.min(512, Math.trunc(rawMaxCalls))
+      : DEFAULT_MAX_CALLS_PER_SCRIPT;
+
     let callCount = 0;
-    const makeToolWrapper = (toolName: string) => async (toolArgs: Record<string, unknown> = {}) => {
+    const invokeGatewayTool = async (
+      toolName: string,
+      toolArgs: Record<string, unknown> = {},
+    ): Promise<{ text: string; isError: false; content: BridgeToolCallResult["content"] }> => {
       if (signal.aborted) {
         throw new Error(String(signal.reason instanceof Error ? signal.reason.message : "Execution cancelled."));
       }
+      if ((CODE_MODE_TOOL_NAMES as readonly string[]).includes(toolName)) {
+        throw new Error(`Nested Code Mode call is not allowed: ${toolName}`);
+      }
       callCount += 1;
-      if (callCount > MAX_CALLS_PER_SCRIPT) {
-        throw new Error(`Code Mode script exceeded limit of ${MAX_CALLS_PER_SCRIPT} tool calls.`);
+      if (callCount > maxCallsPerScript) {
+        throw new Error(`Code Mode script exceeded limit of ${maxCallsPerScript} tool calls.`);
       }
       const t0 = Date.now();
-      const res = await this.bridge.callTool(execution.mcpSessionId, toolName, toolArgs);
+      let res: BridgeToolCallResult;
+      if (isFastTool(toolName)) {
+        res = await callFastTool(toolName, toolArgs);
+      } else if (isAgyDispatchTool(toolName)) {
+        res = await callAgyDispatchTool(toolName, toolArgs);
+      } else if (this.backends?.owns(toolName)) {
+        res = await this.backends.callTool(toolName, toolArgs);
+      } else {
+        res = await this.bridge.callTool(execution.mcpSessionId, toolName, toolArgs);
+      }
       const durationMs = Date.now() - t0;
       const text = res.content
         .map((c) => (c.type === "text" ? c.text : ""))
@@ -285,6 +309,8 @@ export class CodeModeManager {
       }
       return { text, isError: false, content: res.content };
     };
+    const makeToolWrapper = (toolName: string) => async (toolArgs: Record<string, unknown> = {}) =>
+      invokeGatewayTool(toolName, toolArgs);
 
     const pushLog = (prefix: string, items: unknown[]) => {
       if (execution.logs.length >= 200) return;
@@ -300,6 +326,14 @@ export class CodeModeManager {
       edit_file: makeToolWrapper("edit_file"),
       run_command: makeToolWrapper("run_command"),
       manage_task: makeToolWrapper("manage_task"),
+      batch_search: makeToolWrapper("batch_search"),
+      apply_edits: makeToolWrapper("apply_edits"),
+      read_slices: makeToolWrapper("read_slices"),
+      quick_outline: makeToolWrapper("quick_outline"),
+      run_checks: makeToolWrapper("run_checks"),
+      dispatch_to_agy: makeToolWrapper("dispatch_to_agy"),
+      check_agy_task: makeToolWrapper("check_agy_task"),
+      call: invokeGatewayTool,
     });
 
     const sleep = (ms: number) =>

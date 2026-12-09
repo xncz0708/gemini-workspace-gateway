@@ -31,6 +31,7 @@ import { logEvent, requestIp, requestPath } from "./logger.js";
 import { SingleUserOAuthProvider } from "./oauth-provider.js";
 import { shutdownHttpServer } from "./server-shutdown.js";
 import { discoverLocalSkills, formatSkillsForInstructions } from "./skills.js";
+import { withToolAnnotations } from "./tool-annotations.js";
 import { GEMINI_WORKSPACE_VERSION } from "./version.js";
 
 export interface RunningServer {
@@ -125,10 +126,6 @@ export async function createServer(
     await bridge.start();
   }
 
-  const codeMode = config.codeMode.enabled
-    ? new CodeModeManager(bridge, config.agy.holdMs)
-    : undefined;
-
   // Aggregated external MCP servers. Construction is pure bookkeeping — no
   // child process is spawned here, so a broken/missing backend can never delay
   // or fail gateway startup or an OAuth response. Connection is lazy, on the
@@ -147,6 +144,10 @@ export async function createServer(
       backends: loadedBackends.definitions.map((b) => `${b.id}:${b.transport}:${b.enabled === false ? "off" : "on"}`),
     });
   }
+
+  const codeMode = config.codeMode.enabled
+    ? new CodeModeManager(bridge, config.agy.holdMs, backends)
+    : undefined;
 
   const activityStore = config.activity.enabled || config.ui.enabled
     ? new ActivityStore(config.stateDir, config.activity.maxCalls)
@@ -352,7 +353,7 @@ export async function createServer(
             ...agyDispatchToolDefinitions(),
             ...extraTools,
             ...backendTools,
-          ],
+          ].map((tool) => withToolAnnotations(tool)),
         };
       });
 

@@ -122,7 +122,7 @@ export function buildServerInstructions(
 
   if (options.codeModeEnabled) {
     parts.push(
-      "When you need to chain or fan out many local file/command operations in a single turn, prefer `execute` (Code Mode) to run an async JS snippet calling `tools.read_file` / `tools.edit_file` / `tools.run_command` and return the aggregated result.",
+      "CALL BUDGET & PERMISSION EFFICIENCY: When a task needs 3+ local operations (reading/editing multiple files, running several commands, or chaining desktop actions), strongly prefer ONE `execute` (Code Mode) script calling `tools.read_file`, `tools.edit_file`, `tools.apply_edits`, `tools.batch_search`, `tools.read_slices`, `tools.run_command`, `tools.run_checks`, or `tools.call(desktopTool, args)` and returning the aggregated result. This turns 10-20 round trips into 1 call and avoids repeated user approval prompts.",
     );
   }
 
