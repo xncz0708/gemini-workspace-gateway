@@ -91,7 +91,13 @@ GEMINI_WORKSPACE_AGY_EXE=/mnt/c/Users/<YOUR_WINDOWS_USER>/AppData/Local/agy/bin/
 GEMINI_WORKSPACE_AGY_PANDOC=pandoc
 GEMINI_WORKSPACE_AGY_TMP=/mnt/d/temp/agy-tmp
 GEMINI_WORKSPACE_TASK_IDLE_MS=900000
+# Optional: raise Code Mode per-script call cap (16-512, default 128)
+# GEMINI_WORKSPACE_CODE_MODE_MAX_CALLS=128
+# Optional: set to 1 to force confirmation prompts even on read-only file/search tools
+# GEMINI_WORKSPACE_STRICT_READ_PROMPTS=0
 ```
+
+> **Optional WSL2 memory trim:** Mask unused Ubuntu background daemons/timers inside WSL2 (`unattended-upgrades`, `packagekit`, `networkd-dispatcher`, `rsyslog`, `apport`, `snapd`, `chrony`, `wsl-pro.service`, `apt-daily*.timer`, `man-db.timer`, `motd-news.timer`) and cap `journald` (`SystemMaxUse=20M`) to keep idle WSL2 RAM around ~350–450 MB.
 
 ---
 
