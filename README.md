@@ -7,7 +7,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Python Desktop Bridge](https://img.shields.io/badge/Desktop%20Bridge-Python%203.10%2B-3776AB.svg?logo=python&logoColor=white)](./bridge/desktop_mcp.py)
 [![MCP Protocol](https://img.shields.io/badge/Protocol-MCP%20%2B%20OAuth%202.1-6B4FBB.svg)](https://modelcontextprotocol.io/)
-[![Tests: 58/58](https://img.shields.io/badge/Tests-58%2F58%20Passing-brightgreen.svg)](./package.json)
+[![Tests: 60/60](https://img.shields.io/badge/Tests-60%2F60%20Passing-brightgreen.svg)](./package.json)
 [![Code Mode](https://img.shields.io/badge/Code%20Mode-128--512%20Calls-FF6F00.svg)](#简体中文)
 [![Platform](https://img.shields.io/badge/Platform-WSL2%20%2B%20Windows-0078D6.svg?logo=windows&logoColor=white)](./docs/setup-wsl-windows.md)
 
@@ -21,16 +21,17 @@
 
 ### 核心能力
 
-在上游 **Gemini Workspace** 原有能力（5 个原生 `agy` 工具、5 个 `agy-fast` 批量工具、45 秒智能长持、多子代理会话隔离、Code Mode 沙盒、本地 Skills 注入、OAuth 2.1 + `/web/` 审计后台与 `stdio` 模式）的基础上，本网关新增并增强了以下六大核心模块：
+在上游 **Gemini Workspace** 原有能力（5 个原生 `agy` 工具、6 个 `agy-fast` 批量工具（含纯只读 `inspect_paths`）、45 秒智能长持、多子代理会话隔离、Code Mode 沙盒、本地 Skills 注入、OAuth 2.1 + `/web/` 审计后台与 `stdio` 模式）的基础上，本网关新增并增强了以下六大核心模块：
 
 1. **MCP 工具只读注解降弹窗（`src/tool-annotations.ts`、`src/server.ts`、`src/stdio-server.ts`）**
    - 完整补齐 MCP 规范中的 `annotations` 元数据，并同步打通 **HTTP `/mcp`（Gemini 网页端）** 与 **`stdio`** 双入口。
    - **纯只读工具**（文件读取、搜索、截图、窗口查询、任务轮询等）默认标注 `readOnlyHint: true, destructiveHint: false`，显著降低客户端对只读操作的反复审批弹窗；如需恢复严格弹窗，设置 `GEMINI_WORKSPACE_STRICT_READ_PROMPTS=1` 即可。
    - **安全本地 UI 工具**标注 `destructiveHint: false`，文件写改与命令执行类工具严格保留 `readOnlyHint: false`。
+   - **可选写工具折叠模式（`GEMINI_WORKSPACE_COLLAPSE_MUTATING_TOOLS=1`）**：在 Code Mode 开启时从顶层 `tools/list` 隐藏零散写工具（`write_file`/`edit_file`/`apply_edits`/`run_command`/`run_checks`/键鼠写操作），仅保留全部只读工具（含零弹窗 `inspect_paths`）与单一写入口 `execute`（默认 `0` 保持兼容），将整轮写操作收敛为 **1 次审批弹窗**。
 
 2. **高吞吐 Code Mode 沙盒全工具编排（`src/code-mode.ts`、`src/agy-bridge.ts`）**
    - 单次 `execute` 脚本内允许调用的工具次数上限从 `64` 翻倍至 **`128`**，可通过 `GEMINI_WORKSPACE_CODE_MODE_MAX_CALLS` 最高上调至 **`512`**，大幅减少多轮对话往返。
-   - 沙盒内除原有 5 个核心工具外，现已直接开放全部 `agy-fast` 批量工具（`batch_search`、`apply_edits`、`read_slices`、`quick_outline`、`run_checks`）、异步派活工具（`dispatch_to_agy`、`check_agy_task`）以及 **`tools.call(toolName, args)`**，可在单次脚本中混合编排并聚合桌面桥与任意外部 MCP 插件结果。
+   - 沙盒内除原有 5 个核心工具外，现已直接开放全部 6 个 `agy-fast` 工具（`batch_search`、`apply_edits`、`read_slices`、`quick_outline`、`inspect_paths`、`run_checks`）、异步派活工具（`dispatch_to_agy`、`check_agy_task`）、**`tools.call(toolName, args)`**，以及非抛错调用 **`tools.tryCall(toolName, args)`** 和内置退避重试 **`retry(fn, attempts, delayMs)`**，可在同一次 `execute` 内自愈重试而不中断重弹。
 
 3. **多后端 MCP 聚合与细粒度安全控制（`src/mcp-backends.ts`）**
    - 将任意数量的外部 MCP 服务（`stdio` / `http` / `sse`）聚合到同一个 OAuth 2.1 保护的 `/mcp` 端点，支持严格**白名单（`expose`）+ 黑名单（`deny`）**以及逐工具备注标签（`toolLabels`）。
@@ -58,8 +59,8 @@ flowchart LR
   Web["Gemini 网页端 / Gemini Task\n(HTTPS OAuth 2.1)"] --> Funnel["Tailscale Funnel / HTTPS 隧道"]
   Funnel --> GW["Gemini Workspace Gateway\n(WSL2 ext4 运行 :7676 · MCP Annotations)"]
 
-  subgraph LegA["腿 A · 网关原生工具（15 个）"]
-    Core["5 核心 agy 工具\n+ 5 agy-fast 批量工具\n+ 3 Code Mode 工具 (128-512 calls)"]
+  subgraph LegA["腿 A · 网关原生工具（16 个）"]
+    Core["5 核心 agy 工具\n+ 6 agy-fast 批量工具 (含 inspect_paths)\n+ 3 Code Mode 工具 (128-512 calls)"]
     Dispatch["dispatch_to_agy / check_agy_task\n(异步派活 + 长轮询 + 配额熔断)"]
     Guard["旁路拦截器\n(禁止 run_command 直调 agy)"]
   end
@@ -85,6 +86,7 @@ flowchart LR
 | `GEMINI_WORKSPACE_CODE_MODE` | `1` | 启用/关闭 Code Mode（`execute` / `poll_execution` / `cancel_execution`） |
 | `GEMINI_WORKSPACE_CODE_MODE_MAX_CALLS` | `128` | 单次 `execute` 脚本内允许的最大工具调用次数（范围 `16`–`512`） |
 | `GEMINI_WORKSPACE_STRICT_READ_PROMPTS` | `0` | 设为 `1` 时对纯只读文件/检索工具也恢复客户端确认弹窗 |
+| `GEMINI_WORKSPACE_COLLAPSE_MUTATING_TOOLS` | `0` | 设为 `1`（且开启 Code Mode）时折叠顶层零散写工具，所有改动收敛进单次 `execute` |
 | `GEMINI_WORKSPACE_TASK_IDLE_MS` | `900000` | 非 daemon 后台命令无输出自动回收超时（毫秒，默认 15 分钟） |
 | `GEMINI_WORKSPACE_BACKENDS` | `~/.gemini-workspace/mcp_backends.json` | 多后端聚合与工具白名单配置文件路径 |
 | `GEMINI_WORKSPACE_BRIDGE_PLUGINS` | 空 | 指向私有桌面桥插件目录（自动加载带 `register(mcp)` 的 `*.py`） |
@@ -94,7 +96,7 @@ flowchart LR
 ### 快速上手（WSL2 + Windows）
 
 ```bash
-# 1. 在 WSL2 中克隆、校验并构建网关（58/58 单元测试）
+# 1. 在 WSL2 中克隆、校验并构建网关（60/60 单元测试）
 git clone https://github.com/xncz0708/gemini-workspace-gateway.git
 cd gemini-workspace-gateway
 pnpm install
@@ -131,16 +133,17 @@ bash scripts/sync-runtime.sh
 
 ### Key Capabilities
 
-In addition to upstream **Gemini Workspace**'s foundation (5 native `agy` tools, 5 `agy-fast` batch tools, 45s smart hold, multi-subagent session isolation, Code Mode VM, local Skills injection, OAuth 2.1 + `/web/` audit UI, and stdio mode), this gateway adds six major enhancements:
+In addition to upstream **Gemini Workspace**'s foundation (5 native `agy` tools, 6 `agy-fast` batch tools (including read-only `inspect_paths`), 45s smart hold, multi-subagent session isolation, Code Mode VM, local Skills injection, OAuth 2.1 + `/web/` audit UI, and stdio mode), this gateway adds six major enhancements:
 
 1. **MCP Tool Annotations for Fewer Approval Prompts (`src/tool-annotations.ts`, `src/server.ts`, `src/stdio-server.ts`)**
    - Populates full MCP `annotations` consistently across both **HTTP `/mcp` (Gemini Web)** and **`stdio`** entry points.
    - **Read-only tools** (file reads, searches, screenshots, window queries, task polling) default to `readOnlyHint: true, destructiveHint: false`, significantly reducing redundant client confirmation popups (set `GEMINI_WORKSPACE_STRICT_READ_PROMPTS=1` to restore strict prompting).
    - **Safe local UI actions** declare `destructiveHint: false`, while mutating file/command tools explicitly retain `readOnlyHint: false`.
+   - **Optional write-tool collapsing (`GEMINI_WORKSPACE_COLLAPSE_MUTATING_TOOLS=1`)**: when Code Mode is enabled, hides scattered mutating tools (`write_file`, `edit_file`, `apply_edits`, `run_command`, `run_checks`, mutating UI tools) from top-level `tools/list`, exposing only zero-prompt read-only tools (including `inspect_paths`) plus `execute` / `cancel_execution` / `dispatch_to_agy` (default `0` for backward compatibility) so multi-step edits require **1 approval**.
 
 2. **High-Throughput Code Mode Orchestration (`src/code-mode.ts`, `src/agy-bridge.ts`)**
    - Doubles the per-`execute` script tool-call budget from `64` to **`128`** (configurable up to **`512`** via `GEMINI_WORKSPACE_CODE_MODE_MAX_CALLS`), slashing multi-turn latency.
-   - Exposes all `agy-fast` batch tools (`batch_search`, `apply_edits`, `read_slices`, `quick_outline`, `run_checks`), async dispatch tools (`dispatch_to_agy`, `check_agy_task`), and **`tools.call(toolName, args)`** inside the sandbox so a single script can combine local coding tools with desktop bridge / external MCP plugins.
+   - Exposes all 6 `agy-fast` tools (`batch_search`, `apply_edits`, `read_slices`, `quick_outline`, `inspect_paths`, `run_checks`), async dispatch tools (`dispatch_to_agy`, `check_agy_task`), **`tools.call(toolName, args)`**, non-throwing **`tools.tryCall(toolName, args)`**, and built-in **`retry(fn, attempts, delayMs)`** so transient failures self-heal inside the same `execute` approval.
 
 3. **Multi-Backend MCP Aggregation & Granular Policy (`src/mcp-backends.ts`)**
    - Aggregates any number of external MCP servers (`stdio` / `http` / `sse`) behind the same OAuth-protected `/mcp` endpoint with strict **allowlist (`expose`) + blocklist (`deny`)** controls and per-tool descriptions (`toolLabels`).
@@ -168,8 +171,8 @@ flowchart LR
   Web["Gemini Web / Gemini Task\n(HTTPS OAuth 2.1)"] --> Funnel["Tailscale Funnel / HTTPS Tunnel"]
   Funnel --> GW["Gemini Workspace Gateway\n(WSL2 ext4 runtime :7676 · MCP Annotations)"]
 
-  subgraph LegA["Leg A · Native Gateway Tools (15)"]
-    Core["5 Core agy Tools\n+ 5 agy-fast Batch Tools\n+ 3 Code Mode Tools (128-512 calls)"]
+  subgraph LegA["Leg A · Native Gateway Tools (16)"]
+    Core["5 Core agy Tools\n+ 6 agy-fast Batch Tools (+ inspect_paths)\n+ 3 Code Mode Tools (128-512 calls)"]
     Dispatch["dispatch_to_agy / check_agy_task\n(Async Job + Long-Poll + Quota Fuse)"]
     Guard["Side-Door Guard\n(Blocks raw agy in run_command)"]
   end
@@ -195,6 +198,7 @@ See [`docs/architecture.md`](./docs/architecture.md) and [`docs/setup-wsl-window
 | `GEMINI_WORKSPACE_CODE_MODE` | `1` | Toggle Code Mode (`execute`, `poll_execution`, `cancel_execution`) |
 | `GEMINI_WORKSPACE_CODE_MODE_MAX_CALLS` | `128` | Max tool calls per single `execute` script (`16`–`512`) |
 | `GEMINI_WORKSPACE_STRICT_READ_PROMPTS` | `0` | Set to `1` to enforce confirmation prompts even on read-only tools |
+| `GEMINI_WORKSPACE_COLLAPSE_MUTATING_TOOLS` | `0` | Set to `1` (with Code Mode) to hide scattered mutating tools so all writes batch into one `execute` |
 | `GEMINI_WORKSPACE_TASK_IDLE_MS` | `900000` | Idle timeout (ms) before reaping non-daemon background tasks (15 min) |
 | `GEMINI_WORKSPACE_BACKENDS` | `~/.gemini-workspace/mcp_backends.json` | Multi-backend aggregation & tool allowlist config path |
 | `GEMINI_WORKSPACE_BRIDGE_PLUGINS` | *(unset)* | Private directory of custom Python plugins (`register(mcp)`) for desktop bridge |
@@ -204,7 +208,7 @@ See [`docs/architecture.md`](./docs/architecture.md) and [`docs/setup-wsl-window
 ### Quick Start (WSL2 + Windows)
 
 ```bash
-# 1. Clone, typecheck, test (58/58), and build in WSL2
+# 1. Clone, typecheck, test (60/60), and build in WSL2
 git clone https://github.com/xncz0708/gemini-workspace-gateway.git
 cd gemini-workspace-gateway
 pnpm install

@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js >= 22.19](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
 [![MCP Protocol](https://img.shields.io/badge/Protocol-MCP%20%2B%20OAuth%202.1-6B4FBB.svg)](https://modelcontextprotocol.io/)
-[![Tests: 58/58](https://img.shields.io/badge/Tests-58%2F58%20Passing-brightgreen.svg)](./package.json)
+[![Tests: 60/60](https://img.shields.io/badge/Tests-60%2F60%20Passing-brightgreen.svg)](./package.json)
 [![Code Mode](https://img.shields.io/badge/Code%20Mode-128--512%20Calls-FF6F00.svg)](./README.md)
 
 ---
@@ -18,16 +18,17 @@
 
 ### 核心能力
 
-在上游 **Gemini Workspace** 原有能力（5 个原生 `agy` 工具、5 个 `agy-fast` 批量工具、45 秒智能长持、多子代理会话隔离、Code Mode 沙盒、本地 Skills 注入、OAuth 2.1 + `/web/` 审计后台与 `stdio` 模式）的基础上，本网关新增并增强了以下六大核心模块：
+在上游 **Gemini Workspace** 原有能力（5 个原生 `agy` 工具、6 个 `agy-fast` 批量工具（含纯只读 `inspect_paths`）、45 秒智能长持、多子代理会话隔离、Code Mode 沙盒、本地 Skills 注入、OAuth 2.1 + `/web/` 审计后台与 `stdio` 模式）的基础上，本网关新增并增强了以下六大核心模块：
 
 1. **MCP 工具只读注解降弹窗（`src/tool-annotations.ts`、`src/server.ts`、`src/stdio-server.ts`）**
    - 完整补齐 MCP 规范中的 `annotations` 元数据，并同步打通 **HTTP `/mcp`（Gemini 网页端）** 与 **`stdio`** 双入口。
    - **纯只读工具**（文件读取、搜索、截图、窗口查询、任务轮询等）默认标注 `readOnlyHint: true, destructiveHint: false`，显著降低客户端对只读操作的反复审批弹窗；如需恢复严格弹窗，设置 `GEMINI_WORKSPACE_STRICT_READ_PROMPTS=1` 即可。
    - **安全本地 UI 工具**标注 `destructiveHint: false`，文件写改与命令执行类工具严格保留 `readOnlyHint: false`。
+   - **可选写工具折叠模式（`GEMINI_WORKSPACE_COLLAPSE_MUTATING_TOOLS=1`）**：在 Code Mode 开启时从顶层 `tools/list` 隐藏零散写工具（`write_file`/`edit_file`/`apply_edits`/`run_command`/`run_checks`/键鼠写操作），仅保留全部只读工具（含零弹窗 `inspect_paths`）与单一写入口 `execute`（默认 `0` 保持兼容），将整轮写操作收敛为 **1 次审批弹窗**。
 
 2. **高吞吐 Code Mode 沙盒全工具编排（`src/code-mode.ts`、`src/agy-bridge.ts`）**
    - 单次 `execute` 脚本内允许调用的工具次数上限从 `64` 翻倍至 **`128`**，可通过 `GEMINI_WORKSPACE_CODE_MODE_MAX_CALLS` 最高上调至 **`512`**，大幅减少多轮对话往返。
-   - 沙盒内除原有 5 个核心工具外，现已直接开放全部 `agy-fast` 批量工具（`batch_search`、`apply_edits`、`read_slices`、`quick_outline`、`run_checks`）、异步派活工具（`dispatch_to_agy`、`check_agy_task`）以及 **`tools.call(toolName, args)`**，可在单次脚本中混合编排并聚合桌面桥与任意外部 MCP 插件结果。
+   - 沙盒内除原有 5 个核心工具外，现已直接开放全部 6 个 `agy-fast` 工具（`batch_search`、`apply_edits`、`read_slices`、`quick_outline`、`inspect_paths`、`run_checks`）、异步派活工具（`dispatch_to_agy`、`check_agy_task`）、**`tools.call(toolName, args)`**，以及非抛错调用 **`tools.tryCall(toolName, args)`** 和内置退避重试 **`retry(fn, attempts, delayMs)`**，可在同一次 `execute` 内自愈重试而不中断重弹。
 
 3. **多后端 MCP 聚合与细粒度安全控制（`src/mcp-backends.ts`）**
    - 将任意数量的外部 MCP 服务（`stdio` / `http` / `sse`）聚合到同一个 OAuth 2.1 保护的 `/mcp` 端点，支持严格**白名单（`expose`）+ 黑名单（`deny`）**以及逐工具备注标签（`toolLabels`）。
@@ -55,8 +56,8 @@ flowchart LR
   Web["Gemini 网页端 / Gemini Task\n(HTTPS OAuth 2.1)"] --> Funnel["Tailscale Funnel / HTTPS 隧道"]
   Funnel --> GW["Gemini Workspace Gateway\n(WSL2 ext4 运行 :7676 · MCP Annotations)"]
 
-  subgraph LegA["腿 A · 网关原生工具（15 个）"]
-    Core["5 核心 agy 工具\n+ 5 agy-fast 批量工具\n+ 3 Code Mode 工具 (128-512 calls)"]
+  subgraph LegA["腿 A · 网关原生工具（16 个）"]
+    Core["5 核心 agy 工具\n+ 6 agy-fast 批量工具 (含 inspect_paths)\n+ 3 Code Mode 工具 (128-512 calls)"]
     Dispatch["dispatch_to_agy / check_agy_task\n(异步派活 + 长轮询 + 配额熔断)"]
     Guard["旁路拦截器\n(禁止 run_command 直调 agy)"]
   end
@@ -82,6 +83,7 @@ flowchart LR
 | `GEMINI_WORKSPACE_CODE_MODE` | `1` | 启用/关闭 Code Mode（`execute` / `poll_execution` / `cancel_execution`） |
 | `GEMINI_WORKSPACE_CODE_MODE_MAX_CALLS` | `128` | 单次 `execute` 脚本内允许的最大工具调用次数（范围 `16`–`512`） |
 | `GEMINI_WORKSPACE_STRICT_READ_PROMPTS` | `0` | 设为 `1` 时对纯只读文件/检索工具也恢复客户端确认弹窗 |
+| `GEMINI_WORKSPACE_COLLAPSE_MUTATING_TOOLS` | `0` | 设为 `1`（且开启 Code Mode）时折叠顶层零散写工具，所有改动收敛进单次 `execute` |
 | `GEMINI_WORKSPACE_TASK_IDLE_MS` | `900000` | 非 daemon 后台命令无输出自动回收超时（毫秒，默认 15 分钟） |
 | `GEMINI_WORKSPACE_BACKENDS` | `~/.gemini-workspace/mcp_backends.json` | 多后端聚合与工具白名单配置文件路径 |
 | `GEMINI_WORKSPACE_BRIDGE_PLUGINS` | 空 | 指向私有桌面桥插件目录（自动加载带 `register(mcp)` 的 `*.py`） |
@@ -91,7 +93,7 @@ flowchart LR
 ### 快速上手（WSL2 + Windows）
 
 ```bash
-# 1. 在 WSL2 中克隆、校验并构建网关（58/58 单元测试）
+# 1. 在 WSL2 中克隆、校验并构建网关（60/60 单元测试）
 git clone https://github.com/xncz0708/gemini-workspace-gateway.git
 cd gemini-workspace-gateway
 pnpm install
