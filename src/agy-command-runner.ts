@@ -73,7 +73,7 @@ while master_open:
             break
     rlist = [master_fd] + ([0] if stdin_open else [])
     try:
-        ready, _, _ = select.select(rlist, [], [], 0.05)
+        ready, _, _ = select.select(rlist, [], [], 0.25)
     except InterruptedError:
         continue
     if master_fd in ready:
@@ -750,6 +750,7 @@ export async function executeManageTask(
       throw new AgyToolExecutionError(`cannot send_input task "${record.taskId}": stdin is closed`);
     }
     record.proc.stdin.write(Buffer.from(input, "utf8"));
+    record.lastProgressMs = Date.now();
     const completed = formatAgyTimestamp();
     return {
       text: `Created At: ${created}\nCompleted At: ${completed}\nInput sent to task "${record.taskId}".`,
@@ -779,6 +780,42 @@ export async function executeManageTask(
   }
 
   throw new AgyToolExecutionError(`unsupported action: ${action}`);
+}
+
+export const DEFAULT_BACKGROUND_TASK_IDLE_MS = 15 * 60_000;
+
+/**
+ * Reaps non-daemon background tasks that have produced no output or input for
+ * at least `idleTimeoutMs`, preventing wedged interactive/PTY commands from
+ * leaking memory and sessions indefinitely.
+ */
+export function pruneIdleBackgroundTasks(
+  tasksByStep: Map<number, ManagedTaskRecord>,
+  nowMs: number,
+  idleTimeoutMs: number = DEFAULT_BACKGROUND_TASK_IDLE_MS,
+  pushNotice?: (item: SessionNoticeItem) => void,
+): number {
+  let reaped = 0;
+  for (const record of tasksByStep.values()) {
+    if (record.status !== "RUNNING" || record.isDaemon) continue;
+    if (nowMs - record.lastProgressMs < idleTimeoutMs) continue;
+    record.killedByUser = true;
+    killProcessTreeHard(record.shellPid, record.proc);
+    record.status = "CANCELED";
+    for (const w of [...record.waiters]) w();
+    record.waiters.clear();
+    reaped += 1;
+    if (pushNotice) {
+      const idleMin = Math.round((nowMs - record.lastProgressMs) / 60_000);
+      pushNotice({
+        ts: formatAgyUtcTimestamp(),
+        sender: record.taskId,
+        text: `Task id "${record.taskId}" was automatically canceled after ${idleMin}m with no output.\nLog: ${record.logUri}`,
+        delivered: false,
+      });
+    }
+  }
+  return reaped;
 }
 
 export function killAllSessionTasks(tasksByStep: Map<number, ManagedTaskRecord>): void {

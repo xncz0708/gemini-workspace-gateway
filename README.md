@@ -5,36 +5,34 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js >= 22.19](https://img.shields.io/badge/node-%3E%3D22.19-339933.svg)](https://nodejs.org)
 
-**A single-door MCP gateway for Google Gemini Web on WSL2 + Windows — combining native Antigravity-style local coding tools, Windows desktop GUI control, and async delegation to the official Antigravity CLI (`agy`).**
+**A lightweight, single-door MCP gateway for Google Gemini Web on WSL2 + Windows — combining native Antigravity-style local coding tools, a built-in extensible Windows desktop GUI bridge, and async delegation to the official Antigravity CLI (`agy`).**
 
-> **Upstream attribution:** Built on top of [`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space) (MIT), integrating batch tools from [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) (MIT), and designed to aggregate [`nandhakumar-murugan/gemini-antigravity-bridge`](https://github.com/nandhakumar-murugan/gemini-antigravity-bridge) (Apache-2.0) over WSL2-to-Windows stdio interop.
+> **Upstream attribution:** Built on top of [`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space) (MIT), integrating batch tools from [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) (MIT). Also compatible with any external stdio/HTTP/SSE MCP backend.
 
 ---
 
-## What This Gateway Adds
+## Key Capabilities
 
-In addition to upstream **Gemini Workspace**'s core features (5 native `agy` tools, 5 `agy-fast` batch tools, 45s smart hold, multi-subagent session isolation, Code Mode VM, local Skills injection, OAuth 2.1 + `/web/` audit UI, and stdio mode), this gateway adds a complete **WSL2 + Windows desktop + Antigravity CLI** workflow behind one MCP endpoint:
+In addition to upstream **Gemini Workspace**'s core features (5 native `agy` tools, 5 `agy-fast` batch tools, 45s smart hold, multi-subagent session isolation, Code Mode VM, local Skills injection, OAuth 2.1 + `/web/` audit UI, and stdio mode), this gateway adds:
 
 1. **Multi-Backend MCP Aggregation (`src/mcp-backends.ts`)**
-   - Spawns external MCP servers (e.g. a Windows Python GUI bridge via WSL2 interop) over `stdio`, `http`, or `sse` behind the same OAuth-protected `/mcp` door.
-   - Strict **allowlist (`expose`) + hard blocklist (`deny`)** policy with per-tool cost/source labels (`toolLabels`) so Gemini sees a curated set of tools with zero name collisions.
-   - Automatic proxy-variable scrubbing on child processes and configurable idle recycling (`idleRecycleMs`, default 60 min).
-   - **Automatic Screenshot Compression**: PNG payloads over 120 KB from `take_screenshot` / `inspect_desktop_overview` are resized to max 1280px width JPEG (75% quality) via Pillow while preserving original physical screen coordinates for clicking.
+   - Aggregates any number of external MCP servers (`stdio` / `http` / `sse`) behind the same OAuth-protected `/mcp` endpoint with strict **allowlist (`expose`) + blocklist (`deny`)** controls and per-tool labels (`toolLabels`).
+   - Automatically scrubs proxy variables, forwards configured backend env vars across WSL2 -> Windows (`WSLENV`), recycles idle backends (`idleRecycleMs`, default 60 min), and compresses oversized PNG screenshots unless the backend already outputs JPEG.
 
-2. **Async Official Antigravity CLI Delegation (`src/agy-dispatch.ts`)**
-   - Adds `dispatch_to_agy` and `check_agy_task` to delegate long-running read-only analysis jobs to the official `agy` CLI as background jobs without hitting Gemini Web's ~60s RPC timeout.
-   - **Server-side long-polling (`wait_s`, default 25s, max 45s)**: eliminates manual sleep loops.
-   - **Stale-while-revalidate quota fuse**: caches `agy usage --json` (5 min fresh / 15 min stale) and stops dispatching when the tightest bucket drops to <= 5%.
-   - **Automatic `.docx` conversion & prompt spilling**: converts `.docx` inputs via `pandoc` into temp plain-text files and spills prompts > 6,000 chars automatically, cleaning up temp files when jobs complete.
-   - **Concurrency & safety guards**: max concurrent jobs cap, per-conversation mutual exclusion, proxy-env clearing, and read-only execution (`--dangerously-skip-permissions` stays off).
+2. **Built-in Lightweight & Extensible Windows Desktop Bridge (`bridge/desktop_mcp.py`)**
+   - **Minimal footprint**: depends only on `mcp`, `mss`, `Pillow`, `pyautogui`, and `pywin32` (no FastAPI/Uvicorn web stack).
+   - **Direct in-memory JPEG capture**: captures via `mss` and encodes compressed JPEG (`<= 1280px`, Q=75) directly in RAM while preserving exact physical coordinates (zero PNG round-trip or secondary Python spawn).
+   - **14 core desktop tools + 8 optional lazy-loaded system tools**: core screenshot/mouse/keyboard/window/clipboard tools enabled by default; optional maximize/minimize, system telemetry, desktop notification, Windows settings, WMI brightness, and SAPI5 TTS stay commented out (zero overhead until enabled).
+   - **Plugin hot-discovery (`bridge/plugins/`)**: drop any `*.py` file exposing `register(mcp)` into `bridge/plugins/` (or point `GEMINI_WORKSPACE_BRIDGE_PLUGINS` / `--plugins-dir` to a private folder) and whitelist the tool name in `mcp_backends.json` to add new tools at any time without editing core code.
 
-3. **Side-Door Invocation Guard (`src/agy-invocation-guard.ts`)**
-   - Inspects every shell pipeline segment in `run_command` and blocks direct execution of `agy` / `agy.exe`, routing all Antigravity CLI calls through `dispatch_to_agy` while safely allowing paths that merely contain `"agy"` (such as `.../agy-tmp/`).
+3. **Async Official Antigravity CLI Delegation (`src/agy-dispatch.ts`) & Side-Door Guard (`src/agy-invocation-guard.ts`)**
+   - `dispatch_to_agy` + `check_agy_task`: background read-only delegation with server-side long-polling (`wait_s` up to 45s), SWR quota fuse (`<= 5%`), parallel `.docx` -> plain-text pre-conversion via `pandoc` (up to 3 concurrent), and automatic prompt spilling (>6,000 chars) + cleanup.
+   - Side-door guard blocks direct `agy` / `agy.exe` calls inside `run_command` while allowing paths containing `"agy"`.
 
-4. **WSL2 Production Deployment & Self-Healing (`scripts/`, `deploy/`)**
-   - `scripts/sync-runtime.sh`: mirrors built `dist/` + `node_modules/` onto WSL's native ext4 filesystem to avoid Windows `/mnt/*` 9p cold-start penalties (~19s -> ~0.25s).
-   - `deploy/gemini-workspace.service.example`: systemd unit template for the gateway.
-   - `deploy/stack-guard/`: configurable Python watchdog + systemd timer to keep `gemini-workspace.service`, `tailscaled`, and Tailscale Funnel mappings online with debounced restarts.
+4. **Production Reliability & Low Footprint (`src/`, `deploy/`, `scripts/`)**
+   - **Zombie PTY auto-reaping**: non-daemon background `run_command` tasks with no output for 15 minutes (`GEMINI_WORKSPACE_TASK_IDLE_MS`) are automatically terminated and cleaned up.
+   - **Bounded disk & logs**: auto-prunes `agy-home/brain/*` directories older than 7 days, checkpoints SQLite WAL (`TRUNCATE`) every 30 min and on shutdown, and suppresses routine `/healthz` access log noise.
+   - **WSL2 fast runtime & watchdog**: `scripts/sync-runtime.sh` mirrors compiled artefacts onto WSL native ext4 (~19s -> ~0.25s startup); `deploy/stack-guard/` provides a lightweight 60s Python watchdog (stdlib `urllib`, zero `curl` spawn, single Tailscale check) + systemd timer.
 
 ---
 
@@ -51,31 +49,25 @@ flowchart LR
     Guard["Side-Door Guard\n(Blocks raw agy in run_command)"]
   end
 
-  subgraph LegB["Leg B · Aggregated Stdio Backend (14)"]
-    Bridge["Windows Desktop GUI Bridge\n(Screenshot / Mouse / Keyboard / Clipboard)"]
+  subgraph LegB["Leg B · Extensible MCP Backends"]
+    Bridge["Built-in bridge/desktop_mcp.py\n(14 Core + 8 Optional + plugins/)"]
+    Extra["Optional Extra MCP Servers\n(stdio / http / sse)"]
   end
 
   GW --> Core
   GW --> Guard
-  GW --> Dispatch -- "Windows Interop\n(proxy-stripped)" --> AgyCLI["Official agy CLI\n(Read-Only)"]
-  GW -- "WSL2 -> Windows stdio\n(allowlist + JPEG compress)" --> Bridge
+  GW --> Dispatch -- "WSL2 Interop\n(proxy-stripped)" --> AgyCLI["Official agy CLI\n(Read-Only)"]
+  GW -- "WSL2 -> Windows stdio\n(allowlist + direct JPEG)" --> Bridge
+  GW -. "enabled: false = 0 RAM" .-> Extra
 ```
 
-See [`docs/architecture.md`](./docs/architecture.md) for the full design details and tool inventory.
+See [`docs/architecture.md`](./docs/architecture.md) and [`docs/setup-wsl-windows.md`](./docs/setup-wsl-windows.md) for full details.
 
 ---
 
 ## Quick Start (WSL2 + Windows)
 
-Full step-by-step guide: **[`docs/setup-wsl-windows.md`](./docs/setup-wsl-windows.md)**.
-
-### 1. Prerequisites
-- **Node.js `>= 22.19`** and `pnpm` inside WSL2 (Ubuntu)
-- **Tailscale Funnel** (or Cloudflare Tunnel) exposing local port `7676` over HTTPS
-- *(Optional)* [`gemini-antigravity-bridge`](https://github.com/nandhakumar-murugan/gemini-antigravity-bridge) cloned on Windows with a Python `.venv` for desktop GUI control
-- *(Optional)* Official `agy` CLI installed on Windows and `pandoc` for `.docx` pre-conversion
-
-### 2. Clone, Build & Verify
+### 1. Build & Test the Gateway (WSL2)
 
 ```bash
 git clone https://github.com/xncz0708/gemini-workspace-gateway.git
@@ -86,57 +78,27 @@ pnpm test
 pnpm build
 ```
 
-### 3. Configure Gateway & Backends
+### 2. Set Up the Built-in Lightweight Desktop Bridge (Windows)
+
+```powershell
+cd C:\path\to\gemini-workspace-gateway\bridge
+python -m venv .venv
+.\.venv\Scripts\pip install -r requirements.txt
+```
+
+### 3. Configure & Sync to Native WSL ext4
 
 ```bash
-# 1) Initialize ~/.gemini-workspace/config.jsonc and owner password (~/.gemini-workspace/auth.json)
 ./bin/gemini-workspace.js init --public-url https://your-machine.your-tailnet.ts.net:8443
-
-# 2) Copy and customize the backend aggregation config (update paths for your machine)
 cp config/mcp_backends.example.json ~/.gemini-workspace/mcp_backends.json
-
-# 3) Verify backend allowlist/blocklist accounting
-node scripts/check-accounting.mjs ~/.gemini-workspace/mcp_backends.json
-
-# 4) Copy .env.example to ~/.gemini-workspace/gateway.env and set GEMINI_WORKSPACE_AGY_EXE / TMP
 cp .env.example ~/.gemini-workspace/gateway.env
-```
+# Edit ~/.gemini-workspace/mcp_backends.json and ~/.gemini-workspace/gateway.env for your machine paths
 
-### 4. Sync to Native WSL Filesystem & Start
-
-```bash
-# Mirror dist/ + bin/ + node_modules/ into ~/gs-runtime for fast cold starts
+node scripts/check-accounting.mjs ~/.gemini-workspace/mcp_backends.json --check-paths
 bash scripts/sync-runtime.sh
-
-# Run directly (or install deploy/gemini-workspace.service.example via systemd)
-GEMINI_WORKSPACE_BACKENDS=~/.gemini-workspace/mcp_backends.json \
-  node --import ~/gs-runtime/bin/silence-sqlite-warning.js ~/gs-runtime/dist/cli.js serve
 ```
 
-Then register `https://your-machine.your-tailnet.ts.net:8443/mcp` in **Gemini Web -> Customize -> Connectors -> + Custom** and approve with your owner password from `~/.gemini-workspace/auth.json`.
-
----
-
-## Key Environment Variables
-
-| Variable | Purpose | Default |
-|---|---|---|
-| `GEMINI_WORKSPACE_BACKENDS` | Path to JSONC `mcp_backends.json` | *(disabled if unset)* |
-| `GEMINI_WORKSPACE_IMAGE_PYTHON` | Python with Pillow for screenshot JPEG compression | `python3` |
-| `GEMINI_WORKSPACE_AGY_EXE` | Path to `agy` / `agy.exe` (as seen from WSL) | auto-detects `USERPROFILE` or `agy` |
-| `GEMINI_WORKSPACE_AGY_PANDOC` | Path to `pandoc` / `pandoc.exe` | `pandoc` |
-| `GEMINI_WORKSPACE_AGY_TMP` | Shared temp dir for long prompts & `.docx` conversion | `$TMPDIR/gemini-workspace-agy-tmp` |
-| `GEMINI_WORKSPACE_AGY_MAX_JOBS` | Max concurrent `dispatch_to_agy` jobs (1–4) | `2` |
-
----
-
-## Local Stdio Mode
-
-For local MCP clients (e.g., Gemini Desktop App or automated acceptance testing), use the stdio entrypoint without OAuth or tunnels:
-
-```bash
-node /path/to/gemini-workspace-gateway/bin/mcp-stdio.js
-```
+Install `deploy/gemini-workspace.service.example` (and optionally `deploy/stack-guard/`) under `/etc/systemd/system/`, then register `https://your-machine.your-tailnet.ts.net:8443/mcp` in **Gemini Web -> Customize -> Connectors -> + Custom**.
 
 ---
 
@@ -145,4 +107,3 @@ node /path/to/gemini-workspace-gateway/bin/mcp-stdio.js
 - Licensed under the **[MIT License](./LICENSE)**.
 - Core server & OAuth/MCP foundation: [`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space) (MIT)
 - Batch tool implementations (`src/agy-fast/`): [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) (MIT)
-- Compatible Windows desktop GUI bridge: [`nandhakumar-murugan/gemini-antigravity-bridge`](https://github.com/nandhakumar-murugan/gemini-antigravity-bridge) (Apache-2.0, installed separately by the user)

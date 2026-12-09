@@ -295,7 +295,7 @@ async function readQuota(options: DispatchOptions): Promise<QuotaReading> {
 /** Fire-and-forget startup warmup so the first dispatch hits a warm quota cache. */
 export function warmupAgyQuota(): void {
   const opts = options();
-  if (!existsSync(opts.exe)) return;
+  if (isExplicitPath(opts.exe) && !existsSync(opts.exe)) return;
   void triggerQuotaRefresh(opts).catch(() => {});
 }
 
@@ -687,44 +687,34 @@ async function convertDocxInputs(
     return { error: `dispatch_to_agy: too many docx_files (${rawList.length} > ${MAX_DOCX_FILES}).`, entries: [] };
   }
 
-  const entries: Array<{ sourceDisplay: string; outPosix: string; outAgentPath: string }> = [];
-  const cleanup = () => {
-    for (const item of entries) {
-      try {
-        rmSync(item.outPosix, { force: true });
-      } catch {
-        /* ignore */
-      }
-    }
-  };
+  const validated: Array<{
+    index: number;
+    sourceDisplay: string;
+    posixPath: string;
+    outPosix: string;
+    outAgentPath: string;
+  }> = [];
 
-  ensureTmpDir(opts);
   for (let i = 0; i < rawList.length; i += 1) {
     const raw = rawList[i];
     if (typeof raw !== "string" || !raw.trim()) {
-      cleanup();
       return { error: `dispatch_to_agy: docx_files[${i}] must be a non-empty string path.`, entries: [] };
     }
     const posixPath = resolveDocxInputPosix(raw);
     if (!posixPath) {
-      cleanup();
       return { error: `dispatch_to_agy: docx_files[${i}] must be an absolute path: ${raw}`, entries: [] };
     }
     if (!/\.docx$/i.test(posixPath)) {
-      cleanup();
       return { error: `dispatch_to_agy: docx_files[${i}] is not a .docx file: ${raw}`, entries: [] };
     }
     if (!existsSync(posixPath)) {
-      cleanup();
       return { error: `dispatch_to_agy: docx_files[${i}] not found: ${raw}`, entries: [] };
     }
     try {
       if (!statSync(posixPath).isFile()) {
-        cleanup();
         return { error: `dispatch_to_agy: docx_files[${i}] is not a regular file: ${raw}`, entries: [] };
       }
     } catch (error) {
-      cleanup();
       return {
         error: `dispatch_to_agy: cannot stat docx_files[${i}] (${raw}): ${error instanceof Error ? error.message : String(error)}`,
         entries: [],
@@ -734,19 +724,54 @@ async function convertDocxInputs(
     const fileName = `docx-${jobId}-${i + 1}.txt`;
     const outPosix = join(opts.tmpDirPosix, fileName);
     const outAgentPath = toWindowsPath(outPosix) ?? outPosix;
-    try {
-      await runPandocToPlain(opts.pandocExe, posixPath, outPosix);
-    } catch (error) {
-      cleanup();
-      return {
-        error: `dispatch_to_agy: failed to convert ${basename(posixPath)} via pandoc — ${error instanceof Error ? error.message : String(error)}`,
-        entries: [],
-      };
-    }
-    entries.push({ sourceDisplay: raw.trim(), outPosix, outAgentPath });
+    validated.push({ index: i, sourceDisplay: raw.trim(), posixPath, outPosix, outAgentPath });
   }
 
-  return { entries };
+  ensureTmpDir(opts);
+  const results: Array<{ sourceDisplay: string; outPosix: string; outAgentPath: string } | undefined> =
+    new Array(validated.length);
+  const producedPaths: string[] = [];
+  let firstError: string | undefined;
+  let nextIdx = 0;
+  const concurrency = Math.min(3, validated.length);
+
+  const worker = async () => {
+    while (!firstError) {
+      const i = nextIdx;
+      nextIdx += 1;
+      if (i >= validated.length) return;
+      const item = validated[i]!;
+      try {
+        await runPandocToPlain(opts.pandocExe, item.posixPath, item.outPosix);
+        producedPaths.push(item.outPosix);
+        results[item.index] = {
+          sourceDisplay: item.sourceDisplay,
+          outPosix: item.outPosix,
+          outAgentPath: item.outAgentPath,
+        };
+      } catch (error) {
+        if (!firstError) {
+          firstError = `dispatch_to_agy: failed to convert ${basename(item.posixPath)} via pandoc — ${error instanceof Error ? error.message : String(error)}`;
+        }
+        return;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+  if (firstError) {
+    for (const p of producedPaths) {
+      try {
+        rmSync(p, { force: true });
+      } catch {
+        /* ignore */
+      }
+    }
+    return { error: firstError, entries: [] };
+  }
+
+  return { entries: results.filter((e): e is NonNullable<typeof e> => Boolean(e)) };
 }
 
 async function dispatchToAgy(args: Record<string, unknown>): Promise<AgyToolResult> {

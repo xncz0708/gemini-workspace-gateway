@@ -84,6 +84,31 @@ test("falls back to original image when compressor fails, times out, or produces
   assert.equal(onThrow.content[0]!.text, input.content[0]!.text);
 });
 
+test("skips re-compression when backend already returns image/jpeg", async () => {
+  const bigJpg = Buffer.alloc(200 * 1024, 0x46).toString("base64");
+  const input = {
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify({
+          status: "ok",
+          width: 1920,
+          height: 1080,
+          image_format: "image/jpeg",
+          image_b64: bigJpg,
+        }),
+      },
+    ],
+  };
+  let called = false;
+  const out = await maybeCompressScreenshotResult("take_screenshot", input, async () => {
+    called = true;
+    return null;
+  });
+  assert.equal(called, false);
+  assert.equal(out.content[0]!.text, input.content[0]!.text);
+});
+
 test("config/mcp_backends.example.json parses with 3600000ms idleRecycleMs and 14 exposed tools", () => {
   const loaded = McpBackends.loadConfig("config/mcp_backends.example.json");
   assert.equal(loaded.idleRecycleMs, 3600000);

@@ -158,9 +158,20 @@ function buildChildEnv(extra: Record<string, string> | undefined): Record<string
   base.no_proxy = "127.0.0.1,localhost";
   base.PYTHONIOENCODING = "utf-8";
   base.PYTHONUNBUFFERED = "1";
+  const wslForward = new Set<string>(["PYTHONIOENCODING", "PYTHONUNBUFFERED"]);
+  if (base.GEMINI_WORKSPACE_BRIDGE_PLUGINS) wslForward.add("GEMINI_WORKSPACE_BRIDGE_PLUGINS");
   if (extra) {
-    for (const [key, value] of Object.entries(extra)) base[key] = value;
+    for (const [key, value] of Object.entries(extra)) {
+      base[key] = value;
+      wslForward.add(key);
+    }
   }
+  const existingWslEnv = (base.WSLENV ?? "").split(":").filter(Boolean);
+  const existingNames = new Set(existingWslEnv.map((entry) => entry.split("/")[0]));
+  for (const key of wslForward) {
+    if (!existingNames.has(key)) existingWslEnv.push(key);
+  }
+  if (existingWslEnv.length > 0) base.WSLENV = existingWslEnv.join(":");
   return base;
 }
 
@@ -349,6 +360,7 @@ export async function maybeCompressScreenshotResult(
         return block;
       }
       if (typeof parsed.image_b64 !== "string" || !parsed.image_b64) return block;
+      if (parsed.image_format === "image/jpeg") return block;
 
       const compressed = await compressBase64ImageIfSmaller(parsed.image_b64, compressor);
       if (!compressed) return block;

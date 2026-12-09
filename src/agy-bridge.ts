@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import {
+  DEFAULT_BACKGROUND_TASK_IDLE_MS,
   executeManageTask,
   executeRunCommand,
   killAllSessionTasks,
+  pruneIdleBackgroundTasks,
   type ManagedTaskRecord,
   type SessionNoticeItem,
   type SessionTaskContext,
@@ -369,11 +371,41 @@ export class AgyBridge {
 
   private pruneIdleSessions(): void {
     const now = Date.now();
+    const rawIdleMs = Number(process.env.GEMINI_WORKSPACE_TASK_IDLE_MS);
+    const taskIdleMs = Number.isFinite(rawIdleMs) && rawIdleMs >= 30_000
+      ? Math.trunc(rawIdleMs)
+      : DEFAULT_BACKGROUND_TASK_IDLE_MS;
+
     for (const [key, entry] of this.mcpSessions) {
+      pruneIdleBackgroundTasks(entry.tasksByStep, now, taskIdleMs, (n) => entry.pushNotice(n));
       if (!entry.hasRunningTasks() && now - entry.lastUsedAt > this.config.sessionIdleTtlMs) {
         this.sessionsByUuid.delete(entry.sessionUuid);
         this.mcpSessions.delete(key);
       }
+    }
+
+    this.pruneOldBrainDirs(now);
+  }
+
+  private pruneOldBrainDirs(now: number): void {
+    const retentionMs = 7 * 24 * 60 * 60 * 1_000;
+    const brainRoot = join(this.config.agyHome, "brain");
+    if (!existsSync(brainRoot)) return;
+    try {
+      for (const name of readdirSync(brainRoot)) {
+        if (this.sessionsByUuid.has(name)) continue;
+        const full = join(brainRoot, name);
+        try {
+          const st = statSync(full);
+          if (st.isDirectory() && now - st.mtimeMs >= retentionMs) {
+            rmSync(full, { recursive: true, force: true });
+          }
+        } catch {
+          /* ignore single dir */
+        }
+      }
+    } catch {
+      /* ignore */
     }
   }
 }

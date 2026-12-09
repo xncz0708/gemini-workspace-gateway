@@ -9,9 +9,14 @@ releases/
 # optional API keys). Ship config/mcp_backends.example.json instead.
 config/mcp_backends.json
 
-# Local venv for the antigravity bridge lives outside this repo, but guard
-# against an accidental one being created here.
+# Local Python virtual environments & bytecode caches
 .venv/
+bridge/.venv/
+__pycache__/
+*.pyc
+
+# Private local bridge plugins
+bridge/plugins/*.local.py
 
 # scratch files
 .commitmsg.txt

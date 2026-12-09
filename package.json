@@ -1,7 +1,7 @@
 {
   "name": "gemini-workspace-gateway",
-  "version": "1.0.0",
-  "description": "Single-door MCP gateway for Google Gemini Web on WSL2/Windows: local Antigravity-style coding tools, Windows desktop GUI bridge aggregation, and async Antigravity CLI dispatch.",
+  "version": "1.1.0",
+  "description": "Single-door MCP gateway for Google Gemini Web on WSL2/Windows: local Antigravity-style coding tools, lightweight extensible Windows desktop bridge, and async Antigravity CLI dispatch.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/xncz0708/gemini-workspace-gateway.git"

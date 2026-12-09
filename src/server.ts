@@ -60,6 +60,7 @@ export async function createServer(
     res.on("finish", () => {
       const path = requestPath(req);
       if (!config.logging.requests) return;
+      if (path === "/healthz" && res.statusCode < 400) return;
       logEvent(config.logging, "info", "http_request", {
         method: req.method,
         path,

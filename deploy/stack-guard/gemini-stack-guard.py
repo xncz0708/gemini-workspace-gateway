@@ -2,13 +2,13 @@
 """Self-healing watchdog for Gemini Workspace Gateway + Tailscale Funnel on WSL2.
 
 Periodically checks:
-- Configured systemd HTTP services (default: gemini-workspace.service on 127.0.0.1:7676/healthz)
-- Tailscale daemon health (BackendState == Running and Self.Online == true)
+- Configured systemd HTTP services via stdlib urllib (zero curl spawn)
+- Tailscale daemon health (single status call; re-queried only after restart)
 - Configured Tailscale Funnel HTTPS port mappings (e.g. :8443 -> 7676)
 
 Restarts are debounced with consecutive failure thresholds and cooldown windows.
-Configure via a JSON file pointed to by GEMINI_STACK_GUARD_CONFIG
-(default: /etc/gemini-stack-guard/config.json).
+State file is written only when state actually changes.
+Configure via GEMINI_STACK_GUARD_CONFIG (default: /etc/gemini-stack-guard/config.json).
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import pathlib
 import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime, timezone
 
 DEFAULT_CONFIG_PATH = pathlib.Path(
@@ -30,7 +31,6 @@ STATE_DIR = pathlib.Path(
 STATE_FILE = STATE_DIR / "state.json"
 
 TAILSCALE = os.environ.get("TAILSCALE_BIN", "/usr/bin/tailscale")
-CURL = os.environ.get("CURL_BIN", "/usr/bin/curl")
 SYSTEMCTL = os.environ.get("SYSTEMCTL_BIN", "/usr/bin/systemctl")
 
 DEFAULT_CONFIG = {
@@ -52,16 +52,10 @@ DEFAULT_CONFIG = {
             "cooldown": 120,
         }
     ],
-    "funnels": [
-        # Example:
-        # {
-        #     "url": "https://your-machine.your-tailnet.ts.net:8443",
-        #     "port": "8443",
-        #     "target": "7676",
-        #     "last_key": "last_funnel_apply"
-        # }
-    ],
+    "funnels": [],
 }
+
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def log(message: str) -> None:
@@ -111,13 +105,14 @@ def save_state(state: dict) -> None:
 
 
 def http_healthy(url: str, require_ok_json: bool = False) -> bool:
-    code, stdout, _ = run(
-        [CURL, "-fsS", "--noproxy", "*", "--max-time", "8", url],
-        timeout=12,
-    )
-    if code != 0:
+    try:
+        with _DIRECT_OPENER.open(url, timeout=8) as resp:
+            if resp.status != 200:
+                return False
+            body = resp.read(8192).decode("utf-8", errors="ignore")
+            return ('"ok":true' in body) if require_ok_json else True
+    except Exception:
         return False
-    return ('"ok":true' in stdout) if require_ok_json else True
 
 
 def tailscale_state() -> tuple[dict | None, str]:
@@ -222,6 +217,7 @@ def check_service(spec: dict, state: dict, now: float, actions: list[str]) -> No
 def main() -> int:
     cfg = load_config()
     state = load_state()
+    prev_state = dict(state)
     now = time.time()
     actions: list[str] = []
 
@@ -236,6 +232,7 @@ def main() -> int:
         funnel_cooldown = int(ts_cfg.get("funnel_cooldown", 120))
 
         ts_state, ts_error = tailscale_state()
+        ts_restarted = False
         if tailscale_online(ts_state):
             state["tailscale_failures"] = 0
         else:
@@ -253,6 +250,7 @@ def main() -> int:
                         state["last_tailscale_restart"] = now
                         state["tailscale_failures"] = 0
                         actions.append(f"restart {ts_unit}")
+                        ts_restarted = True
                     if wait_for_tailscale():
                         log("tailscale is online again")
                     else:
@@ -262,7 +260,8 @@ def main() -> int:
 
         funnels = cfg.get("funnels", [])
         if funnels:
-            ts_state, _ = tailscale_state()
+            if ts_restarted:
+                ts_state, _ = tailscale_state()
             if tailscale_online(ts_state):
                 status_txt = get_funnel_status()
                 for f in funnels:
@@ -283,8 +282,10 @@ def main() -> int:
             else:
                 log("funnel check skipped: tailscale offline")
 
-    save_state(state)
-    log("guard complete: " + (", ".join(actions) if actions else "no action"))
+    if state != prev_state:
+        save_state(state)
+    if actions:
+        log("guard complete: " + ", ".join(actions))
     return 0
 
 

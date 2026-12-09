@@ -10,10 +10,10 @@ User=<YOUR_LINUX_USER>
 WorkingDirectory=/home/<YOUR_LINUX_USER>/gs-runtime
 Environment=HOME=/home/<YOUR_LINUX_USER>
 Environment=GEMINI_WORKSPACE_BACKENDS=/home/<YOUR_LINUX_USER>/.gemini-workspace/mcp_backends.json
-# Optional: load GEMINI_WORKSPACE_AGY_EXE, GEMINI_WORKSPACE_AGY_TMP, GEMINI_WORKSPACE_IMAGE_PYTHON, etc.
+# Optional: load GEMINI_WORKSPACE_AGY_EXE, GEMINI_WORKSPACE_AGY_TMP, GEMINI_WORKSPACE_AGY_PANDOC, etc.
 EnvironmentFile=-/home/<YOUR_LINUX_USER>/.gemini-workspace/gateway.env
 ExecStart=/usr/bin/node --import ./bin/silence-sqlite-warning.js dist/cli.js serve
-ExecStopPost=/bin/sh -c 'pkill -f "gemini-antigravity-bridge/server.py" || true'
+ExecStopPost=/bin/sh -c 'pkill -f "bridge/desktop_mcp.py" || pkill -f "gemini-antigravity-bridge/server.py" || true'
 Restart=always
 RestartSec=5
 TimeoutStopSec=15
