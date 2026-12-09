@@ -1,144 +1,136 @@
-# Gemini Workspace
+# Gemini Workspace Gateway
 
 **[English](./README.md) · [简体中文](./README.zh-CN.md)**
 
-[![CI](https://github.com/cunninghamcard-bit/gemini-workspace/actions/workflows/ci.yml/badge.svg)](https://github.com/cunninghamcard-bit/gemini-workspace/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js >= 22.19](https://img.shields.io/badge/node-%3E%3D22.19-339933.svg)](https://nodejs.org)
 
-**把你的本地电脑交给网页版 Google Gemini（以及 Gemini Task 多并发子代理）——原生提供 Gemini 训练时最熟悉的 Antigravity (`agy`) 工具集。**
+**面向 WSL2 + Windows 的网页版 Google Gemini 单入口 MCP 网关：一套 OAuth 入口同时打通本地代码/命令执行、Windows 桌面 GUI 操控与官方 Antigravity CLI（`agy`）异步派活。**
+
+> **上游致谢**：本项目基于 [`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space)（MIT）二次开发，内置 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)（MIT）高吞吐批量工具，并通过 WSL2–Windows stdio 互操作按需聚合 [`nandhakumar-murugan/gemini-antigravity-bridge`](https://github.com/nandhakumar-murugan/gemini-antigravity-bridge)（Apache-2.0，由用户自行克隆安装）。
 
 ---
 
-## 为什么要做 Gemini Workspace？
+## 核心增强能力
 
-市面上现有的本地编码 MCP 服务（如 `Desktop Commander`、`DevSpace`、`Filesystem MCP`）大多是按 ChatGPT / Codex（`exec_command`、`write_stdin`、`apply_patch`、`open_workspace`）或 Claude Code 的工具形态设计的。当你把它们挂进**网页版 Gemini（`gemini.google.com` → Custom Connectors）**时，会撞上两堵墙：
+在保留上游 **Gemini Workspace** 原生能力（5 个确定性 `agy` 本地工具、5 个 `agy-fast` 批量工具、45 秒服务端智能 hold、Gemini Task 多子代理隔离、Code Mode VM、本地 Skills 注入、OAuth 2.1 与 `/web/` 审计面板、stdio 入口）的基础上，本网关新增以下四层能力：
 
-1. **工具分布水土不服**：Gemini 系列模型在后训练阶段深度对齐的是 Google Antigravity（`agy`）那套 PascalCase 工具集（`read_file`、`write_file`、`edit_file`、`run_command`、`manage_task`），直接用绝对路径读写，不需要每开一个对话先浪费一轮 `open_workspace` 拿 `workspace_id`。
-2. **Gemini 网页端 Connector 的隐藏协议限制（实测踩坑总结）**：
-   - **JSON Schema 校验极严**：只要 `inputSchema` 里带 `$schema`、`additionalProperties`、`$defs`、`const` 或超过 32 位整数的 `maximum`，添加 Connector 时就会直接报错连接失败。
-   - **单次调用约 60 秒硬超时 & 不支持 MCP `Tasks`**：Gemini 网页端虽然握手声明 `2025-11-25` 协议，但实际不带 `tasks` 能力，一轮结束后也不会因服务端推送通知自动唤醒；任何单次调用超过 ~60 秒就会报 `MCP request timed out (DEADLINE_EXCEEDED)`。
-   - **Gemini Task 多子代理并发竞争**：在网页版 **Gemini Task** 模式下，云端会同时派出多个 Subagent 并发连接 `/mcp`（云端原生 Subagent 本身没有本地文件权限，全靠调这个 MCP 干活）。如果没有按会话隔离任务队列、没有做 Refresh Token 并发轮换防抖，多个子代理就会出现排队超 60s、后台任务通知串台，甚至并发刷新令牌触发 `401` 掉线。
+1. **多后端 MCP 聚合网关（`src/mcp-backends.ts`）**
+   - 在同一个 OAuth 保护的 `/mcp` 入口后方，通过 `stdio` / `http` / `sse` 拉起并聚合外部 MCP 后端（典型场景：WSL2 直接拉起 Windows 桌面控制桥，零跨边界端口问题）。
+   - 严格的 **白名单（`expose`）+ 硬屏蔽（`deny`）** 双重门禁，支持按工具打标（`toolLabels`），避免重名冲突并让模型清晰区分「本地免费桌面 I/O」与「外部模型派活」。
+   - 子进程启动自动清空代理环境变量，支持空闲自动回收（默认 60 分钟）。
+   - **截屏自动压缩**：对 `take_screenshot` / `inspect_desktop_overview` 返回的大于 120 KB 的 PNG 自动缩至最长边 1280px 的 JPEG（75% 质量），同时保留原始物理屏幕分辨率坐标，点击定位不偏移。
 
-**Gemini Workspace** 针对上面每一个边界从头打磨：在纯 Node.js 中确定性复刻了整套 `agy` 工具语义，**不依赖闭源 `agy` 二进制，无需登录额外账号，生产依赖仅 6 个轻量 npm 包 + Node 内置 `node:sqlite`**。
+2. **官方 Antigravity CLI 异步派活（`src/agy-dispatch.ts`）**
+   - 提供 `dispatch_to_agy` 与 `check_agy_task`：将只读长任务后台派发给官方 `agy` CLI，彻底规避 Gemini 网页端约 60 秒 RPC 硬超时。
+   - **服务端长轮询（`wait_s`，默认 25s、上限 45s）**：模型无需手动 sleep 轮询。
+   - **配额保险丝（SWR 缓存）**：缓存 `agy usage --json`（5 分钟新鲜 / 15 分钟陈旧容忍），最紧配额桶剩余 ≤ 5% 时自动熔断拒派。
+   - **`.docx` 自动转文本与超长 Prompt 落盘**：通过 `pandoc` 自动预处理 `.docx` 并把超过 6,000 字符的提示词落盘给 `agy` 读取，任务结束后自动清理临时文件。
+   - **并发与安全保护**：全局并发上限、同会话互斥、自动清除代理变量、全程保持只读（不开启 `--dangerously-skip-permissions`）。
 
----
+3. **旁路调用拦截器（`src/agy-invocation-guard.ts`）**
+   - 按 Shell 管道片段精确解析 `run_command` 的首命令 token，拦截直接执行 `agy` / `agy.exe` 的旁路行为，强制走 `dispatch_to_agy`，同时正常放行路径中包含 `agy` 的合法命令（如向 `.../agy-tmp/` 写入转换文件）。
 
-## 核心特性
-
-- **5 个纯 Node.js 原生确定性 `agy` 工具**
-  - `read_file`：单次最多 800 行 / 46,080 字节，支持 UTF-8 字符边界安全的 `ByteOffset` 续读；基于文件头魔数支持多模态内联返回（`PNG`、`JPEG`、`GIF`、`WebP`、`PDF`、`MP3`、`WAV`、`MP4`）。
-  - `write_file`：自动创建父目录，支持 `Overwrite` 与智能补换行的 `Append`，原地保留文件可执行权限位。
-  - `edit_file`：自动兼容 `LF` / `CRLF` / 混合换行匹配与全量替换，返回精确的行级 LCS `(+A/-R lines)` 统计，内置同路径写锁防止多子代理并发写坏同一文件。
-  - `run_command`：真实 `80×24` PTY 终端执行（`zsh -c`），完整继承本机真实 `HOME`（`~/.ssh`、`~/.gitconfig` 全可用），自动剥离 ANSI 控制序列，超 10 KiB 头尾截断并将完整输出落盘备查。
-  - `manage_task`：支持 `list`、`status`、`send_input`（交互式向 PTY 写入输入）以及无孤儿残留的进程组+子孙树递归 `SIGKILL`（`kill`）。
-- **5 个高吞吐批量工具（集成自 [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)）**
-  - `batch_search`：单次打包最多 20 条并行字面量 / 正则 / glob / 模糊路径 / 只读 `git` 查询，内置 8.8 KiB UTF-8 响应上限与超长落盘机制。
-  - `quick_outline` 与 `read_slices`：单次提取最多 40 个文件的符号/结构行号大纲（支持 TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML）并按需批量读取精准行段。
-  - `apply_edits`：支持跨文件多块原子编辑，内置进程内串行提交、缩进/模糊匹配纠错提示、回滚保护、`dryRun`/`bestEffort` 以及写入后可选 `verify` 校验命令（适配 Gemini 网页端上限为 45s）。
-  - `run_checks`：在共享 45s 预算下并发执行多条独立检查命令（typecheck、lint、测试），默认压缩通过项摘要并保留完整失败日志。
-- **45 秒服务端智能等待（无缝跨越网页端 60s 超时红线）**
-  - 非守护命令在服务端自动同步等待最多 **45 秒**：45 秒内跑完的测试/构建**一次调用直接返回完整输出与退出码**；
-  - 超过 45 秒的长耗时命令返回后台 `TaskId`，后续每次调用 `manage_task(Action: "status")` 服务端同样最多 hold **45 秒**接力等待，直至拿到最终退出码和输出。
-- **专为 Gemini Task 多 Subagent 并发设计**
-  - `initialize` 握手签发软会话头 `Mcp-Session-Id`（**1 个 Gemini Subagent ↔ 1 个独立后台任务与通知队列**），跨子代理真并行执行互不阻塞；且本地服务重启后收到旧会话头会自动平滑接管，绝不报 `404 Session not found`。
-- **Code Mode 批处理引擎（`execute` / `poll_execution` / `cancel_execution`）**
-  - 允许 Gemini 在单次工具调用里提交一段异步 JS 脚本，在本地循环或并发调用 `tools.read_file`、`tools.edit_file`、`tools.run_command` 再汇总返回——把 20 次工具往返压缩成 **1 次**，彻底绕开网页端单轮工具调用次数上限。
-- **本机 Skills 自动扫描注入**
-  - 启动时自动扫描 `~/.agents/skills`、`~/.claude/skills`、`~/.codex/skills`、`~/.gemini-workspace/skills` 下的 `SKILL.md`，拼入 MCP `instructions`（Google 文档确认会直接注入 Gemini 的 System Prompt），模型按需直接 `read_file` 读取。
-- **自托管 OAuth 2.1 + `/web/` 审计面板**
-  - 主人密码（Owner Password）单用户授权页、SQLite 哈希令牌持久化、**300 秒 Refresh Token 轮换宽限期**（彻底杜绝多子代理并发刷新 401）、内置 Gemini Schema 清洗器（无需外挂代理），以及零前端构建的 `/web/` 实时会话调用审计面板。
+4. **WSL2 生产部署与自愈保活（`scripts/`、`deploy/`）**
+   - `scripts/sync-runtime.sh`：将构建产物同步到 WSL 原生 ext4 文件系统运行，规避 Windows `/mnt/*` 9p 挂载的冷启动拖慢（约 19s 降至约 0.25s）。
+   - `deploy/gemini-workspace.service.example`：systemd 托管模板。
+   - `deploy/stack-guard/`：参数化的 Python 自愈巡检脚本 + systemd 30 秒定时器，对网关 `/healthz`、`tailscaled` 和 Tailscale Funnel 映射执行防抖自愈。
 
 ---
 
-## 5 分钟上手指南
+## 总体架构
+
+```mermaid
+flowchart LR
+  Web["Gemini 网页端 / Gemini Task\n(HTTPS OAuth 2.1)"] --> Funnel["Tailscale Funnel / HTTPS 隧道"]
+  Funnel --> GW["Gemini Workspace Gateway\n(WSL2 原生盘运行 :7676)"]
+
+  subgraph LegA["腿 A · 网关原生工具（15 个）"]
+    Core["5 核心 agy 工具\n+ 5 agy-fast 批量工具\n+ 3 Code Mode 工具"]
+    Dispatch["dispatch_to_agy / check_agy_task\n(异步派活 + 长轮询 + 配额熔断)"]
+    Guard["旁路拦截器\n(禁止 run_command 直调 agy)"]
+  end
+
+  subgraph LegB["腿 B · 聚合外部后端（默认开放 14 个）"]
+    Bridge["Windows 桌面控制桥\n(截屏 / 键鼠 / 窗口 / 剪贴板)"]
+  end
+
+  GW --> Core
+  GW --> Guard
+  GW --> Dispatch -- "WSL2 互操作\n(清代理环境变量)" --> AgyCLI["官方 agy CLI\n(只读分析)"]
+  GW -- "WSL2 -> Windows stdio\n(白名单 + JPEG 压缩)" --> Bridge
+```
+
+更详细的架构说明与从零部署步骤请见：
+- [`docs/architecture.md`](./docs/architecture.md)
+- [`docs/setup-wsl-windows.md`](./docs/setup-wsl-windows.md)
+
+---
+
+## 快速上手（WSL2 + Windows）
 
 ### 1. 环境准备
-- **Node.js `>= 22.19`**（使用内置 `node:sqlite`）及 `pnpm`
-- macOS 或 Linux
-- 一条把本机 `7676` 端口暴露为公网 HTTPS 的隧道（推荐 **Tailscale Funnel** 或 **Cloudflare Tunnel**）
+- WSL2（Ubuntu）中安装 **Node.js `>= 22.19`** 与 `pnpm`
+- **Tailscale Funnel**（或 Cloudflare Tunnel）将本地 `7676` 端口暴露为公网 HTTPS
+- *（可选）* 在 Windows 侧克隆 [`gemini-antigravity-bridge`](https://github.com/nandhakumar-murugan/gemini-antigravity-bridge) 并配置好 `.venv` 用于桌面控制
+- *（可选）* 在 Windows 侧安装官方 `agy` CLI 与 `pandoc`（用于 `.docx` 自动转纯文本）
 
-### 2. 克隆与构建
+### 2. 克隆、测试与构建
 
 ```bash
-git clone https://github.com/cunninghamcard-bit/gemini-workspace.git
-cd gemini-workspace
+git clone https://github.com/xncz0708/gemini-workspace-gateway.git
+cd gemini-workspace-gateway
 pnpm install
+pnpm typecheck
+pnpm test
 pnpm build
 ```
 
-### 3. 初始化配置并暴露隧道
+### 3. 初始化配置
 
 ```bash
-# 以 Tailscale Funnel 为例，把本机 7676 端口暴露为 HTTPS：
-tailscale funnel --bg 7676
+# 1) 生成 ~/.gemini-workspace/config.jsonc 与主人密码（~/.gemini-workspace/auth.json）
+./bin/gemini-workspace.js init --public-url https://your-machine.your-tailnet.ts.net:8443
 
-# 生成 ~/.gemini-workspace/config.jsonc 并在 ~/.gemini-workspace/auth.json 中生成主人密码：
-./bin/gemini-workspace.js init --public-url https://你的机器名.你的tailnet.ts.net
+# 2) 复制并修改后端聚合配置模板（填入你本机的桌面桥路径）
+cp config/mcp_backends.example.json ~/.gemini-workspace/mcp_backends.json
 
-# 自检配置、数据库、Skills 与工具列表：
-./bin/gemini-workspace.js doctor
+# 3) 校验工具白名单/黑名单账目是否自洽
+node scripts/check-accounting.mjs ~/.gemini-workspace/mcp_backends.json
 
-# 启动服务：
-./bin/gemini-workspace.js serve
+# 4) 复制环境变量模板并按需填写 agy / pandoc / 临时目录路径
+cp .env.example ~/.gemini-workspace/gateway.env
 ```
 
-> **提示：** 自动生成的主人密码保存在 `~/.gemini-workspace/auth.json` 的 `ownerToken` 字段中，连接 Gemini 和登录 `https://<你的域名>/web/` 时输入它即可。
-
-### 4. 在网页版 Gemini 中添加 Connector
-
-1. 打开 **[gemini.google.com/customize/connectors](https://gemini.google.com/customize/connectors)** → 点击 **+ Custom**。
-2. MCP Server URL 填入：
-   ```text
-   https://你的机器名.你的tailnet.ts.net/mcp
-   ```
-   *（Client ID 和 Secret 留空即可，服务支持 OAuth 动态客户端注册。）*
-3. 跳转到授权页后输入 `~/.gemini-workspace/auth.json` 里的 **Owner Password** 点击批准。
-4. 打开 Gemini 普通对话或 **Gemini Task**，即可直接读写本地代码库、跑测试和构建！
-
-> ⚠️ **避坑提醒（实测血泪教训）：** Google 会按**主机名（Hostname）**合并自定义 Connector 的 OAuth 账号关联。千万**不要**在同一个域名（哪怕换端口如 `:8443`）下往 Gemini 添加第二个测试 Connector，否则会冲掉主服务的令牌导致 401。如需并行测试其他 MCP 服务，请务必使用不同域名（例如 `cloudflared tunnel` 的 `*.trycloudflare.com`）。
-
----
-
-## 本地 stdio 用法（Gemini 桌面 App）
-
-网页版 Gemini 走的是远程 Connector（HTTP + OAuth）；**Gemini 桌面 App 的「本地 MCP」是另一套机制**——它 spawn 一条命令，通过 stdin/stdout 讲 JSON-RPC。所以本仓库同时提供了 stdio 入口：不需要公网隧道，也不需要 OAuth。
-
-1. 打开 Gemini 桌面 App → 设置 → 设置自定义的关联应用 → **本地 MCP**
-2. Command 填入（用绝对路径）：
-   ```bash
-   /absolute/path/to/node /absolute/path/to/gemini-workspace/bin/mcp-stdio.js
-   ```
-3. 点 Next 完成。
-
-在源码目录里也可以直接 `pnpm start:stdio`。工具集与 HTTP 模式完全一致：`read_file`、`write_file`、`edit_file`、`run_command`、`manage_task`，批量工具（`batch_search`、`apply_edits`、`read_slices`、`quick_outline`、`run_checks`），以及 Code Mode 开启时的 `execute` / `poll_execution` / `cancel_execution`。
-
-> **stdout 就是协议通道。** stdio 模式下任何一行非 JSON-RPC 的输出都会让客户端解析失败，因此该入口把 `console.log/info/debug` 全部重定向到 stderr，并且不启用 `/web/` 审计面板。配置仍从 `~/.gemini-workspace/config.jsonc` 加载。
-
----
-
-## 与 T3 Code 搭配使用（多模型异构协作）
-
-如果你想让网页版 Gemini 在遇到大型架构改动或跨模型交叉 Review 时，顺手调度本机的 **Claude Code / Codex / Grok / DeepSeek** 线程并在桌面 GUI 中实时查看：
-- 直接开启 [T3 Code](https://github.com/pingdotgg/t3code) 官方原生的 `t3 up --connect`，把 `<你的环境>.t3.codes/mcp` 作为第二个独立 Connector 挂进 Gemini 即可（`t3.codes` 独立域名与本服务完全解耦，零冲突）。
-
----
-
-## 常用命令
+### 4. 同步到 WSL 原生盘并启动
 
 ```bash
-gemini-workspace serve                        # 启动 OAuth + MCP + /web/ 服务
-gemini-workspace doctor                       # 检查配置、OAuth 数据库、已发现的本机 Skills 与工具
-gemini-workspace init --public-url <https>    # 初始化配置文件与主人密码
-gemini-workspace config show                  # 查看当前生效配置
-gemini-workspace config set codeMode.enabled false
+bash scripts/sync-runtime.sh
+
+GEMINI_WORKSPACE_BACKENDS=~/.gemini-workspace/mcp_backends.json \
+  node --import ~/gs-runtime/bin/silence-sqlite-warning.js ~/gs-runtime/dist/cli.js serve
 ```
+
+在 **Gemini 网页端 → 自定义 → Connectors → + Custom** 填入 `https://your-machine.your-tailnet.ts.net:8443/mcp`，使用 `~/.gemini-workspace/auth.json` 中的 `ownerToken` 完成授权即可。
 
 ---
 
-## 致谢与许可证
+## 常用环境变量
 
-- 本项目早期基于 [@waishnav/devspace](https://github.com/Waishnav/devspace) 的 OAuth 2.1 SQLite 底座精简重构（移除了约 7.9 万行面向旧工具面的代码），并重写了纯 Node.js 的确定性 Antigravity 工具引擎与多子代理并发会话模型。
-- 高吞吐批量工具（`batch_search`、`apply_edits`、`read_slices`、`quick_outline`、`run_checks`）集成并适配自 [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)（MIT 许可证，已针对 Gemini 网页端将单次调用预算调整为 45s，可通过 `scripts/sync-agy-fast.sh` 同步上游更新）。
+| 变量名 | 说明 | 默认值 |
+|---|---|---|
+| `GEMINI_WORKSPACE_BACKENDS` | JSONC 格式的后端聚合配置文件路径 | 未设置时不启用外部后端 |
+| `GEMINI_WORKSPACE_IMAGE_PYTHON` | 装有 Pillow 的 Python 路径（用于大图 JPEG 压缩） | `python3` |
+| `GEMINI_WORKSPACE_AGY_EXE` | WSL 视角下的 `agy` / `agy.exe` 路径 | 自动探测 `USERPROFILE` 或 `agy` |
+| `GEMINI_WORKSPACE_AGY_PANDOC` | `pandoc` / `pandoc.exe` 路径 | `pandoc` |
+| `GEMINI_WORKSPACE_AGY_TMP` | 共享临时目录（WSL 下需使用 Windows 可访问的 `/mnt/*` 路径） | `$TMPDIR/gemini-workspace-agy-tmp` |
+| `GEMINI_WORKSPACE_AGY_MAX_JOBS` | `dispatch_to_agy` 最大并发任务数（1–4） | `2` |
 
-基于 [MIT License](./LICENSE) 开源。
+---
+
+## 开源协议与致谢
+
+- 本项目采用 **[MIT License](./LICENSE)** 开源。
+- 核心服务与 OAuth/MCP 底座：[`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space)（MIT）
+- 批量工具模块（`src/agy-fast/`）：[`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)（MIT）
+- 配套桌面控制桥：[`nandhakumar-murugan/gemini-antigravity-bridge`](https://github.com/nandhakumar-murugan/gemini-antigravity-bridge)（Apache-2.0，独立安装）

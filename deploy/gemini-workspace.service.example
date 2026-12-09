@@ -1,0 +1,23 @@
+[Unit]
+Description=Gemini Workspace Gateway MCP Server
+After=network.target tailscaled.service
+
+[Service]
+Type=simple
+User=<YOUR_LINUX_USER>
+# Run from WSL's native ext4 filesystem (synced via scripts/sync-runtime.sh)
+# instead of /mnt/<drive> (9p mount adds ~19s cold-start overhead vs ~0.25s on ext4).
+WorkingDirectory=/home/<YOUR_LINUX_USER>/gs-runtime
+Environment=HOME=/home/<YOUR_LINUX_USER>
+Environment=GEMINI_WORKSPACE_BACKENDS=/home/<YOUR_LINUX_USER>/.gemini-workspace/mcp_backends.json
+# Optional: load GEMINI_WORKSPACE_AGY_EXE, GEMINI_WORKSPACE_AGY_TMP, GEMINI_WORKSPACE_IMAGE_PYTHON, etc.
+EnvironmentFile=-/home/<YOUR_LINUX_USER>/.gemini-workspace/gateway.env
+ExecStart=/usr/bin/node --import ./bin/silence-sqlite-warning.js dist/cli.js serve
+ExecStopPost=/bin/sh -c 'pkill -f "gemini-antigravity-bridge/server.py" || true'
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

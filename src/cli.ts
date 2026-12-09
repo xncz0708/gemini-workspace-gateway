@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { satisfies } from "semver";
 import { AgyBridge } from "./agy-bridge.js";
+import { warmupAgyQuota } from "./agy-dispatch.js";
 import { codeModeToolDefinitions } from "./code-mode.js";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db/client.js";
@@ -72,6 +73,7 @@ function normalizeCommand(raw: string | undefined): Command {
 
 async function runServe(): Promise<void> {
   const { app, config, close } = await createServer();
+  warmupAgyQuota();
   const httpServer = app.listen(config.listenPort, config.host, () => {
     console.log(`gemini-workspace agy-bridge listening on http://${config.host}:${config.listenPort}/mcp`);
     console.log(`public base url: ${config.publicBaseUrl}`);

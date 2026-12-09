@@ -52,7 +52,7 @@ export function codeModeToolDefinitions(holdMs: number): ExposedMcpTool[] {
     {
       name: "execute",
       description: [
-        "Execute an async JavaScript snippet on the local Mac to batch multiple agy tool calls in one round trip.",
+        "Execute an async JavaScript snippet in the local WSL2 Ubuntu environment on Windows to batch multiple agy tool calls in one round trip.",
         "Available globals: `tools.read_file(args)`, `tools.write_file(args)`, `tools.edit_file(args)`, `tools.run_command(args)`, `tools.manage_task(args)` (each returns `{ text, isError, content }`), `console.log(...)`, `sleep(ms)`, `fetch`, `Buffer`, `URL`.",
         `Use \`return <value>\` to return JSON-serializable data. Holds up to ${holdSec}s; if still running, returns \`execution_id\` for \`poll_execution\`.`,
       ].join(" "),

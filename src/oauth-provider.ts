@@ -201,7 +201,39 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     redirectUrl.searchParams.set("code", code);
 
     if (params.state !== undefined) redirectUrl.searchParams.set("state", params.state);
-    res.redirect(302, redirectUrl.href);
+
+    // Gemini's callback relay redirects again to a different Google origin.
+    // Browsers apply the submitting page's form-action policy to every hop of
+    // a form-submission redirect chain and can cancel the whole navigation,
+    // leaving Gemini without the code. Returning a normal page and navigating
+    // from there is not a form submission, so the relay hop is allowed.
+    const redirectHref = redirectUrl.href;
+    const isGeminiRelay = /(^|\.)googleusercontent\.com$/i.test(redirectUrl.hostname);
+
+    if (isGeminiRelay) {
+      res
+        .status(200)
+        .setHeader("Content-Type", "text/html; charset=utf-8")
+        .setHeader("Cache-Control", "no-store")
+        .send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="refresh" content="0;url=${htmlEscape(redirectHref)}" />
+    <title>Completing sign-in</title>
+  </head>
+  <body>
+    <p>Completing sign-in…</p>
+    <p><a href="${htmlEscape(redirectHref)}">Continue</a></p>
+    <script>window.location.replace(${JSON.stringify(redirectHref)});</script>
+  </body>
+</html>`);
+
+      return;
+    }
+
+    res.redirect(302, redirectHref);
   }
 
   async challengeForAuthorizationCode(

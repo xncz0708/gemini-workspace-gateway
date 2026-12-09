@@ -128,7 +128,7 @@ export const AGY_BUILTIN_DECLARATIONS: readonly AgyFunctionDeclaration[] = [
   {
     name: "run_command",
     description:
-      "Execute a command in the workspace. Operating System: mac. Shell: zsh. Each command runs in a new session (working directory changes and environment variables do not persist across calls). Commands that do not finish within the specified wait time continue running in the background as tasks; the system will notify you when they finish, so do not poll their status or set timers to check on them.",
+      "Execute a command in the workspace. Operating System: Linux (WSL2 Ubuntu on Windows). Shell: bash. Windows drives are mounted under /mnt/c, /mnt/d, etc. Each command runs in a new session (working directory changes and environment variables do not persist across calls). Commands that do not finish within the specified wait time continue running in the background as tasks; the system will notify you when they finish, so do not poll their status or set timers to check on them.",
     parameters: {
       type: "OBJECT",
       properties: {

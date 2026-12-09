@@ -2,6 +2,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { AgyBridge } from "./agy-bridge.js";
 import { CodeModeManager } from "./code-mode.js";
 import { loadConfig } from "./config.js";
+import { McpBackends } from "./mcp-backends.js";
 import { createStdioMcpServer } from "./stdio-server.js";
 
 const SESSION_ID = "stdio";
@@ -42,10 +43,21 @@ async function main(): Promise<void> {
     ? new CodeModeManager(bridge, config.agy.holdMs)
     : undefined;
 
+  const loadedBackends = config.backends.enabled
+    ? McpBackends.loadConfig(config.backends.configPath)
+    : { definitions: [] };
+  const backends = new McpBackends({
+    definitions: loadedBackends.definitions,
+    defaultTimeoutMs: loadedBackends.defaultTimeoutMs,
+    idleRecycleMs: loadedBackends.idleRecycleMs,
+  });
+
   const server = createStdioMcpServer({
     config,
     bridge,
     codeMode,
+    backends,
+    backendDefs: loadedBackends.definitions,
     sessionId: SESSION_ID,
   });
 
@@ -54,6 +66,11 @@ async function main(): Promise<void> {
     if (closing) return;
     closing = true;
     console.error(`[stdio] shutting down (${reason})`);
+    try {
+      await backends.disposeAll(reason);
+    } catch {
+      // Best effort: never mask the original reason for exit.
+    }
     try {
       await bridge.close();
     } catch {

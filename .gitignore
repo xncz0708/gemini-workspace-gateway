@@ -4,3 +4,16 @@ releases/
 .devspace-dev/
 .env
 *.log
+
+# Backend aggregation config is machine-specific (absolute Windows paths,
+# optional API keys). Ship config/mcp_backends.example.json instead.
+config/mcp_backends.json
+
+# Local venv for the antigravity bridge lives outside this repo, but guard
+# against an accidental one being created here.
+.venv/
+
+# scratch files
+.commitmsg.txt
+.cm.txt
+.tmp-*

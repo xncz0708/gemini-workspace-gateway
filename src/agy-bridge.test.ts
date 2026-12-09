@@ -121,6 +121,7 @@ test(
         enabled: true,
         paths: [customSkillsDir],
       },
+      backends: { enabled: false, configPath: join(root, "mcp_backends.json") },
       codeMode: {
         enabled: true,
       },
@@ -209,7 +210,8 @@ test(
     assert.ok(transportB.sessionId, "Sub Agent B received Mcp-Session-Id");
     assert.notEqual(transportA.sessionId, transportB.sessionId);
 
-    // 2. Verify exposed tools (5 agy + 5 agy-fast + 3 Code Mode) and cleaned JSON schemas + skills instructions
+    // 2. Verify exposed tools (5 agy + 5 agy-fast + 3 Code Mode + 2 async agy
+    //    dispatch) and cleaned JSON schemas + skills instructions
     assert.match(subAgentA.getInstructions() ?? "", /demo-skill/);
     const { tools } = await subAgentA.listTools();
     assert.deepEqual(
@@ -218,6 +220,8 @@ test(
         "apply_edits",
         "batch_search",
         "cancel_execution",
+        "check_agy_task",
+        "dispatch_to_agy",
         "edit_file",
         "execute",
         "manage_task",

@@ -1,9 +1,20 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { AgyBridge, buildServerInstructions, type BridgeToolCallResult } from "./agy-bridge.js";
+import {
+  agyDispatchToolDefinitions,
+  buildAgyDispatchInstructions,
+  callAgyDispatchTool,
+  isAgyDispatchTool,
+} from "./agy-dispatch.js";
 import { CodeModeManager, codeModeToolDefinitions } from "./code-mode.js";
 import type { ServerConfig } from "./config.js";
 import { callFastTool, fastToolDefinitions, isFastTool } from "./fast-tools.js";
+import {
+  buildBackendsInstructions,
+  type BackendDefinition,
+  type McpBackends,
+} from "./mcp-backends.js";
 import { discoverLocalSkills, formatSkillsForInstructions } from "./skills.js";
 import { GEMINI_WORKSPACE_VERSION } from "./version.js";
 
@@ -33,6 +44,10 @@ const TOOL_ANNOTATIONS: Record<string, Record<string, boolean>> = {
   execute: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   poll_execution: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   cancel_execution: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  // Dispatching spends the Antigravity quota and hands work to a remote agent,
+  // so it must ask first; polling a job is pure reads.
+  dispatch_to_agy: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  check_agy_task: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 };
 
 interface AnnotatedTool {
@@ -52,6 +67,17 @@ export interface StdioServerOptions {
   bridge: AgyBridge;
   codeMode?: CodeModeManager;
   /**
+   * Optional aggregated external backends. Absent means the stdio entry runs
+   * with built-in tools only — that keeps existing tests and embedders working
+   * without a backend config file.
+   */
+  backends?: McpBackends;
+  /**
+   * Backend definitions, used only to emit cost/routing guidance. Optional so
+   * tests that construct a server without a config still work.
+   */
+  backendDefs?: BackendDefinition[];
+  /**
    * Stable pseudo-session id. stdio is one client per process, so every call
    * shares a single session entry in the bridge.
    */
@@ -66,12 +92,14 @@ export interface StdioServerOptions {
  * directly from tests through an in-memory transport pair.
  */
 export function createStdioMcpServer(options: StdioServerOptions): Server {
-  const { config, bridge, codeMode, sessionId = "stdio" } = options;
+  const { config, bridge, codeMode, sessionId = "stdio", backends, backendDefs } = options;
 
   const discoveredSkills = discoverLocalSkills(config.skills);
   const instructions = buildServerInstructions(config.agy.holdMs, {
     skillsSection: formatSkillsForInstructions(discoveredSkills),
     codeModeEnabled: Boolean(codeMode),
+    agyDispatchSection: buildAgyDispatchInstructions(),
+    backendsSection: backends ? buildBackendsInstructions(backendDefs ?? []) : "",
   });
 
   const server = new Server(
@@ -82,7 +110,23 @@ export function createStdioMcpServer(options: StdioServerOptions): Server {
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const agyTools = await bridge.listTools();
     const extraTools = codeMode ? codeModeToolDefinitions(config.agy.holdMs) : [];
-    return { tools: [...agyTools, ...fastToolDefinitions(), ...extraTools].map(withAnnotations) };
+    let backendTools: Awaited<ReturnType<McpBackends["listToolsSafe"]>> = [];
+    if (backends) {
+      try {
+        backendTools = await backends.listToolsSafe();
+      } catch {
+        // Aggregation must never fail the list request.
+      }
+    }
+    return {
+      tools: [
+        ...agyTools,
+        ...fastToolDefinitions(),
+        ...agyDispatchToolDefinitions(),
+        ...extraTools,
+        ...backendTools,
+      ].map(withAnnotations),
+    };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (callReq) => {
@@ -95,6 +139,10 @@ export function createStdioMcpServer(options: StdioServerOptions): Server {
         result = await codeMode.callTool(sessionId, name, toolArgs);
       } else if (isFastTool(name)) {
         result = await callFastTool(name, toolArgs);
+      } else if (isAgyDispatchTool(name)) {
+        result = await callAgyDispatchTool(name, toolArgs);
+      } else if (backends?.owns(name)) {
+        result = await backends.callTool(name, toolArgs);
       } else {
         result = await bridge.callTool(sessionId, name, toolArgs);
       }

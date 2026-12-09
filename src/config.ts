@@ -20,6 +20,11 @@ export interface AgyBridgeConfig {
   exposedTools: string[];
 }
 
+export interface BackendsGatewayConfig {
+  enabled: boolean;
+  configPath: string;
+}
+
 export interface ServerConfig {
   configDir: string;
   stateDir: string;
@@ -30,6 +35,7 @@ export interface ServerConfig {
   allowedHosts: string[];
   publicBaseUrl: string;
   agy: AgyBridgeConfig;
+  backends: BackendsGatewayConfig;
   skills: { enabled: boolean; paths: string[] };
   codeMode: { enabled: boolean };
   ui: { enabled: boolean };
@@ -76,6 +82,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ? resolve(expandHomePath(stored.agy.bin))
     : resolveDefaultAgyBin(env);
 
+  // Aggregated MCP backends. The path resolves through the gateway's own
+  // config dir so a fresh install needs zero extra setup, but an explicit
+  // override is honoured for repos kept outside ~/.gemini-workspace.
+  const backendsConfigPath = resolve(
+    expandHomePath(
+      env.GEMINI_WORKSPACE_BACKENDS?.trim()
+        ? env.GEMINI_WORKSPACE_BACKENDS
+        : join(files.dir, "mcp_backends.json"),
+    ),
+  );
+  const backendsEnabled = env.GEMINI_WORKSPACE_BACKENDS_ENABLED === "0" ? false : true;
+
   return {
     configDir: files.dir,
     stateDir,
@@ -112,6 +130,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     skills: {
       enabled: stored.skills.enabled,
       paths: stored.skills.paths,
+    },
+    backends: {
+      enabled: backendsEnabled,
+      configPath: backendsConfigPath,
     },
     codeMode: {
       enabled: env.GEMINI_WORKSPACE_CODE_MODE === "0"

@@ -100,12 +100,17 @@ class McpSessionEntry implements SessionTaskContext {
 
 export function buildServerInstructions(
   holdMs: number,
-  options: { skillsSection?: string; codeModeEnabled?: boolean } = {},
+  options: {
+    skillsSection?: string;
+    codeModeEnabled?: boolean;
+    backendsSection?: string;
+    agyDispatchSection?: string;
+  } = {},
 ): string {
   const holdSeconds = Math.round(holdMs / 1000);
   const parts = [
-    "These tools run directly on the owner's Mac with full local filesystem and zsh permissions, matching Antigravity (agy) tool semantics.",
-    "Always pass absolute file paths to read_file, write_file, and edit_file; no workspace-open step is needed.",
+    "These tools run in WSL2 Ubuntu (bash) on the owner's Windows machine (Windows drives are mounted at /mnt/c, /mnt/d, etc.), matching Antigravity (agy) tool semantics.",
+    "Always pass absolute POSIX paths (e.g. /mnt/d/...) to read_file, write_file, edit_file, and batch tools; dispatch_to_agy accepts either Windows (D:\\...) or /mnt/d/... paths.",
     "Before making changes in an unfamiliar repository, check whether AGENTS.md or CLAUDE.md exists at its root with read_file and follow its rules.",
     `Non-daemon run_command calls automatically wait on the server for up to ${holdSeconds} seconds so most commands finish in one call.`,
     `If run_command exceeds ${holdSeconds} seconds and returns a background task id, call manage_task with Action "status" and that TaskId: the server holds each status check up to ${holdSeconds} seconds until the task finishes. Repeat until completion when your task depends on the output.`,
@@ -121,6 +126,14 @@ export function buildServerInstructions(
 
   if (options.skillsSection) {
     parts.push(options.skillsSection);
+  }
+
+  if (options.agyDispatchSection) {
+    parts.push(options.agyDispatchSection);
+  }
+
+  if (options.backendsSection) {
+    parts.push(options.backendsSection);
   }
 
   return parts.join("\n\n");

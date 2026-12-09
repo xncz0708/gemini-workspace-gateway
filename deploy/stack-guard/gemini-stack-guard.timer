@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Gemini Workspace Gateway stack guard every 30 seconds
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=30s
+AccuracySec=1s
+Unit=gemini-stack-guard.service
+
+[Install]
+WantedBy=timers.target

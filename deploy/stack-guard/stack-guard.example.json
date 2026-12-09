@@ -1,0 +1,28 @@
+{
+  "tailscale": {
+    "enabled": true,
+    "unit": "tailscaled.service",
+    "fail_threshold": 2,
+    "cooldown": 300,
+    "funnel_cooldown": 120
+  },
+  "services": [
+    {
+      "unit": "gemini-workspace.service",
+      "health_url": "http://127.0.0.1:7676/healthz",
+      "require_ok_json": true,
+      "fail_key": "workspace_failures",
+      "last_key": "last_workspace_restart",
+      "threshold": 2,
+      "cooldown": 120
+    }
+  ],
+  "funnels": [
+    {
+      "url": "https://your-machine.your-tailnet.ts.net:8443",
+      "port": "8443",
+      "target": "7676",
+      "last_key": "last_funnel_8443_apply"
+    }
+  ]
+}

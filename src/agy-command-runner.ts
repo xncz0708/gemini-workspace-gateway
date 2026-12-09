@@ -7,6 +7,7 @@ import {
   formatAgyTimestamp,
   formatAgyUtcTimestamp,
 } from "./agy-tool-schemas.js";
+import { AGY_SIDE_DOOR_MESSAGE, findAgyInvocation } from "./agy-invocation-guard.js";
 
 const MAX_TOOL_OUTPUT_BYTES = 10_240;
 const TAIL_PREVIEW_BYTES = 1_000;
@@ -352,6 +353,16 @@ export async function executeRunCommand(
   const commandLine = String(args.CommandLine ?? "");
   if (commandLine === "") {
     throw new AgyToolExecutionError("run_command: CommandLine is required");
+  }
+  // Side-door guard: agy must only be reached through dispatch_to_agy, which
+  // clears proxy variables, enforces timeouts and keeps the CLI read-only.
+  // Detection is by executable name per pipeline segment — never a substring
+  // match — so writing to an agy-tmp directory or touching the bridge still works.
+  const agyInvocation = findAgyInvocation(commandLine);
+  if (agyInvocation) {
+    throw new AgyToolExecutionError(
+      `${AGY_SIDE_DOOR_MESSAGE}\nMatched executable: ${agyInvocation.token}`,
+    );
   }
   const toolSummary = String(args.toolSummary ?? "");
   const isDaemon = args.IsDaemon === true;

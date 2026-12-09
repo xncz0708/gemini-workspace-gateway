@@ -1,240 +1,148 @@
-# Gemini Workspace
+# Gemini Workspace Gateway
 
 **[English](./README.md) · [简体中文](./README.zh-CN.md)**
 
-[![CI](https://github.com/cunninghamcard-bit/gemini-workspace/actions/workflows/ci.yml/badge.svg)](https://github.com/cunninghamcard-bit/gemini-workspace/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js >= 22.19](https://img.shields.io/badge/node-%3E%3D22.19-339933.svg)](https://nodejs.org)
 
-**Give Google Gemini Web (and its parallel Task subagents) your local machine—speaking the exact Antigravity (`agy`) tool surface Gemini was trained on.**
+**A single-door MCP gateway for Google Gemini Web on WSL2 + Windows — combining native Antigravity-style local coding tools, Windows desktop GUI control, and async delegation to the official Antigravity CLI (`agy`).**
+
+> **Upstream attribution:** Built on top of [`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space) (MIT), integrating batch tools from [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) (MIT), and designed to aggregate [`nandhakumar-murugan/gemini-antigravity-bridge`](https://github.com/nandhakumar-murugan/gemini-antigravity-bridge) (Apache-2.0) over WSL2-to-Windows stdio interop.
 
 ---
 
-## Why Gemini Workspace?
+## What This Gateway Adds
 
-Most local coding MCP servers (`Desktop Commander`, `DevSpace`, `Filesystem MCP`) were designed around ChatGPT / Codex (`exec_command`, `write_stdin`, `apply_patch`, `open_workspace`) or Claude Code. When you connect them to **Gemini Web (`gemini.google.com` → Custom Connectors)**, you hit two walls:
+In addition to upstream **Gemini Workspace**'s core features (5 native `agy` tools, 5 `agy-fast` batch tools, 45s smart hold, multi-subagent session isolation, Code Mode VM, local Skills injection, OAuth 2.1 + `/web/` audit UI, and stdio mode), this gateway adds a complete **WSL2 + Windows desktop + Antigravity CLI** workflow behind one MCP endpoint:
 
-1. **Wrong tool distribution**: Gemini models are post-trained heavily on Google Antigravity's PascalCase tool surface (`read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`) with absolute paths and zero `open_workspace` ceremony.
-2. **Gemini Web Connector protocol quirks**:
-   - **Strict JSON Schema subset**: Connector registration fails (`"We had trouble connecting"`) if `inputSchema` contains `$schema`, `additionalProperties`, `$defs`, `const`, or >32-bit integer bounds.
-   - **~60s hard RPC timeout & no MCP `Tasks`**: Gemini Web declares MCP `2025-11-25` without `tasks` capability, ignores post-turn server push notifications, and kills any tool call exceeding ~60s (`DEADLINE_EXCEEDED`).
-   - **Parallel Task Subagents**: In **Gemini Task** mode, Gemini spawns multiple cloud subagents that simultaneously `initialize` against your `/mcp` endpoint. Without session isolation and concurrent refresh-token rotation grace, subagents either block each other past 60s, leak background task notices across agents, or trigger `401` token-rotation races.
+1. **Multi-Backend MCP Aggregation (`src/mcp-backends.ts`)**
+   - Spawns external MCP servers (e.g. a Windows Python GUI bridge via WSL2 interop) over `stdio`, `http`, or `sse` behind the same OAuth-protected `/mcp` door.
+   - Strict **allowlist (`expose`) + hard blocklist (`deny`)** policy with per-tool cost/source labels (`toolLabels`) so Gemini sees a curated set of tools with zero name collisions.
+   - Automatic proxy-variable scrubbing on child processes and configurable idle recycling (`idleRecycleMs`, default 60 min).
+   - **Automatic Screenshot Compression**: PNG payloads over 120 KB from `take_screenshot` / `inspect_desktop_overview` are resized to max 1280px width JPEG (75% quality) via Pillow while preserving original physical screen coordinates for clicking.
 
-**Gemini Workspace** is a lightweight, self-hosted MCP server built from the ground up around those exact constraints—with **zero closed-source binary dependencies** (only 6 runtime npm packages + Node's built-in `node:sqlite`).
+2. **Async Official Antigravity CLI Delegation (`src/agy-dispatch.ts`)**
+   - Adds `dispatch_to_agy` and `check_agy_task` to delegate long-running read-only analysis jobs to the official `agy` CLI as background jobs without hitting Gemini Web's ~60s RPC timeout.
+   - **Server-side long-polling (`wait_s`, default 25s, max 45s)**: eliminates manual sleep loops.
+   - **Stale-while-revalidate quota fuse**: caches `agy usage --json` (5 min fresh / 15 min stale) and stops dispatching when the tightest bucket drops to <= 5%.
+   - **Automatic `.docx` conversion & prompt spilling**: converts `.docx` inputs via `pandoc` into temp plain-text files and spills prompts > 6,000 chars automatically, cleaning up temp files when jobs complete.
+   - **Concurrency & safety guards**: max concurrent jobs cap, per-conversation mutual exclusion, proxy-env clearing, and read-only execution (`--dangerously-skip-permissions` stays off).
 
----
+3. **Side-Door Invocation Guard (`src/agy-invocation-guard.ts`)**
+   - Inspects every shell pipeline segment in `run_command` and blocks direct execution of `agy` / `agy.exe`, routing all Antigravity CLI calls through `dispatch_to_agy` while safely allowing paths that merely contain `"agy"` (such as `.../agy-tmp/`).
 
-## Key Features
-
-- **5 Native Deterministic `agy` Tools (Pure Node.js)**
-  - `read_file`: 800-line / 46,080-byte paginated text reads with UTF-8 safe `ByteOffset` continuation + magic-byte multimodal inline blocks (`PNG`, `JPEG`, `GIF`, `WebP`, `PDF`, `MP3`, `WAV`, `MP4`).
-  - `write_file`: Automatic parent directory creation, `Overwrite`, and newline-aware `Append` while preserving file mode bits.
-  - `edit_file`: EOL-normalized (`LF` / `CRLF` / mixed) exact replacement across occurrences with LCS `(+A/-R lines)` diff summaries and per-file write locks.
-  - `run_command`: Real `80×24` PTY execution (`zsh -c`), inheriting your real `HOME` (`~/.ssh`, `~/.gitconfig`), ANSI stripping, and 10 KiB head/tail truncation with full output saved on disk.
-  - `manage_task`: `list`, `status`, `send_input` (interactive PTY stdin), and orphan-free process-group + descendant `SIGKILL` (`kill`).
-- **5 High-Throughput Batch Tools (powered by [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast))**
-  - `batch_search`: Packs up to 20 parallel literal, regex, glob, fuzzy path, and read-only `git` queries into one call with an 8.8 KiB UTF-8 inline cap and spill-to-disk overflow.
-  - `quick_outline` & `read_slices`: Fast symbol/section line-range outlines across up to 40 files (TS/JS/HTML/Vue/Svelte/CSS/Py/GDScript/Go/Rust/Java/MD/JSON/YAML) plus targeted multi-range line reads.
-  - `apply_edits`: Atomic multi-file, multi-hunk edits with serialized commits, indentation/fuzzy mismatch hints, rollback protection, `dryRun`/`bestEffort`, and an optional post-write `verify` command (capped at 45s for Gemini Web).
-  - `run_checks`: Runs independent checks (typecheck, lint, tests) concurrently under a shared 45s budget with compact passing summaries and full failure logs.
-- **45-Second Smart Hold (Bridging Gemini's 60s Ceiling)**
-  - Non-daemon `run_command` calls automatically hold on the server for up to **45s**—commands under 45s finish in **one round trip**.
-  - Commands exceeding 45s return a `TaskId`; each `manage_task(Action: "status")` call holds up to another **45s** until completion, preserving the real exit code and output.
-- **Built for Gemini Task Multi-Subagent Concurrency**
-  - Issues soft `Mcp-Session-Id` headers on `initialize` (`1 Gemini Subagent ↔ 1 isolated task/notice queue`), executes commands across subagents truly in parallel, and never `404`s stale sessions across local server restarts.
-- **Code Mode (`execute` / `poll_execution` / `cancel_execution`)**
-  - Run an async JavaScript snippet on your machine calling `tools.read_file`, `tools.edit_file`, `tools.run_command` in loops or `Promise.all`—collapsing 20+ operations into a **single Gemini tool call**.
-- **Automatic Local Skills Injection**
-  - Scans `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, and `~/.gemini-workspace/skills` (`SKILL.md`) into MCP `instructions` (injected directly into Gemini Web's system prompt).
-- **OAuth 2.1 + `/web/` Activity Dashboard**
-  - Single-owner password approval page, SHA-256 hashed SQLite token store with a **300-second refresh-token rotation grace window**, built-in Gemini Schema sanitizer, and a zero-build `/web/` UI to inspect every subagent session and tool call.
+4. **WSL2 Production Deployment & Self-Healing (`scripts/`, `deploy/`)**
+   - `scripts/sync-runtime.sh`: mirrors built `dist/` + `node_modules/` onto WSL's native ext4 filesystem to avoid Windows `/mnt/*` 9p cold-start penalties (~19s -> ~0.25s).
+   - `deploy/gemini-workspace.service.example`: systemd unit template for the gateway.
+   - `deploy/stack-guard/`: configurable Python watchdog + systemd timer to keep `gemini-workspace.service`, `tailscaled`, and Tailscale Funnel mappings online with debounced restarts.
 
 ---
 
-## Architecture
+## Architecture Overview
 
 ```mermaid
 flowchart LR
-  subgraph Gemini Web / Gemini Task
-    SA1["Main Agent / Subagent A\n(Mcp-Session-Id: S1)"]
-    SA2["Subagent B\n(Mcp-Session-Id: S2)"]
+  Web["Gemini Web / Gemini Task\n(HTTPS OAuth 2.1)"] --> Funnel["Tailscale Funnel / HTTPS Tunnel"]
+  Funnel --> GW["Gemini Workspace Gateway\n(WSL2 ext4 runtime :7676)"]
+
+  subgraph LegA["Leg A · Native Gateway Tools (15)"]
+    Core["5 Core agy Tools\n+ 5 agy-fast Batch Tools\n+ 3 Code Mode Tools"]
+    Dispatch["dispatch_to_agy / check_agy_task\n(Async Job + Long-Poll + Quota Fuse)"]
+    Guard["Side-Door Guard\n(Blocks raw agy in run_command)"]
   end
 
-  Tunnel["HTTPS Tunnel\n(Tailscale Funnel / Cloudflare)"]
-
-  subgraph Gemini Workspace (Local Mac / Linux)
-    Auth["OAuth 2.1 + 300s Refresh Grace\n+ Gemini Schema Sanitizer"]
-    Router["Soft Session Router\n(S1 / S2 Isolated Queues)"]
-    Engine["Deterministic AGY Engine\n(80x24 PTY · 45s Hold · Multimodal FS)"]
-    CM["Code Mode VM\n(execute / poll / cancel)"]
-    Web["/web/ Activity UI"]
+  subgraph LegB["Leg B · Aggregated Stdio Backend (14)"]
+    Bridge["Windows Desktop GUI Bridge\n(Screenshot / Mouse / Keyboard / Clipboard)"]
   end
 
-  SA1 & SA2 -- "HTTPS POST /mcp" --> Tunnel --> Auth --> Router
-  Router --> Engine & CM
-  Router -. "SQLite audit" .-> Web
+  GW --> Core
+  GW --> Guard
+  GW --> Dispatch -- "Windows Interop\n(proxy-stripped)" --> AgyCLI["Official agy CLI\n(Read-Only)"]
+  GW -- "WSL2 -> Windows stdio\n(allowlist + JPEG compress)" --> Bridge
 ```
+
+See [`docs/architecture.md`](./docs/architecture.md) for the full design details and tool inventory.
 
 ---
 
-## 5-Minute Quickstart
+## Quick Start (WSL2 + Windows)
+
+Full step-by-step guide: **[`docs/setup-wsl-windows.md`](./docs/setup-wsl-windows.md)**.
 
 ### 1. Prerequisites
-- **Node.js `>= 22.19`** (uses built-in `node:sqlite`) and `pnpm`
-- macOS or Linux
-- An HTTPS tunnel pointing to your local port `7676` (e.g., **Tailscale Funnel** or **Cloudflare Tunnel**)
+- **Node.js `>= 22.19`** and `pnpm` inside WSL2 (Ubuntu)
+- **Tailscale Funnel** (or Cloudflare Tunnel) exposing local port `7676` over HTTPS
+- *(Optional)* [`gemini-antigravity-bridge`](https://github.com/nandhakumar-murugan/gemini-antigravity-bridge) cloned on Windows with a Python `.venv` for desktop GUI control
+- *(Optional)* Official `agy` CLI installed on Windows and `pandoc` for `.docx` pre-conversion
 
-### 2. Clone & Build
+### 2. Clone, Build & Verify
 
 ```bash
-git clone https://github.com/cunninghamcard-bit/gemini-workspace.git
-cd gemini-workspace
+git clone https://github.com/xncz0708/gemini-workspace-gateway.git
+cd gemini-workspace-gateway
 pnpm install
+pnpm typecheck
+pnpm test
 pnpm build
 ```
 
-### 3. Initialize & Start Tunnel
+### 3. Configure Gateway & Backends
 
 ```bash
-# Expose local port 7676 over HTTPS (example using Tailscale Funnel):
-tailscale funnel --bg 7676
+# 1) Initialize ~/.gemini-workspace/config.jsonc and owner password (~/.gemini-workspace/auth.json)
+./bin/gemini-workspace.js init --public-url https://your-machine.your-tailnet.ts.net:8443
 
-# Initialize ~/.gemini-workspace/config.jsonc and generate your Owner Password in ~/.gemini-workspace/auth.json:
-./bin/gemini-workspace.js init --public-url https://your-machine.your-tailnet.ts.net
+# 2) Copy and customize the backend aggregation config (update paths for your machine)
+cp config/mcp_backends.example.json ~/.gemini-workspace/mcp_backends.json
 
-# Verify everything is ready:
-./bin/gemini-workspace.js doctor
+# 3) Verify backend allowlist/blocklist accounting
+node scripts/check-accounting.mjs ~/.gemini-workspace/mcp_backends.json
 
-# Start the server:
-./bin/gemini-workspace.js serve
+# 4) Copy .env.example to ~/.gemini-workspace/gateway.env and set GEMINI_WORKSPACE_AGY_EXE / TMP
+cp .env.example ~/.gemini-workspace/gateway.env
 ```
 
-> **Tip:** Your generated Owner Password is saved in `~/.gemini-workspace/auth.json` (`ownerToken`). You will enter it once when authorizing Gemini Web or signing into `https://<your-host>/web/`.
-
-### 4. Connect to Google Gemini Web
-
-1. Open **[gemini.google.com/customize/connectors](https://gemini.google.com/customize/connectors)** → click **+ Custom**.
-2. Enter your MCP Server URL:
-   ```text
-   https://your-machine.your-tailnet.ts.net/mcp
-   ```
-   *(Leave Client ID / Secret blank — Gemini Workspace supports dynamic OAuth client registration.)*
-3. Approve the connection using your **Owner Password** from `~/.gemini-workspace/auth.json`.
-4. Open a chat (or **Gemini Task**) and start coding directly against your local repositories!
-
-> ⚠️ **Important Google Connector Caveat:** Google binds custom connectors by **hostname** (`*.your-tailnet.ts.net`). Do **not** register a second test connector on the same hostname (even on a different port like `:8443`), or Google will overwrite/revoke the shared OAuth account link. Always use a separate hostname (e.g., `*.trycloudflare.com`) if testing another MCP server alongside production.
-
----
-
-## Local stdio usage (Gemini desktop app)
-
-Web Gemini uses a remote connector over HTTPS + OAuth. The **Gemini desktop app's "Local MCP" is a different mechanism**: it spawns a command and speaks JSON-RPC over stdin/stdout. This repository ships a stdio entry for exactly that — no public tunnel, no OAuth.
-
-1. Gemini desktop app → Settings → Set up custom connected app → **Local MCP**
-2. Command (absolute paths required):
-   ```bash
-   /absolute/path/to/node /absolute/path/to/gemini-workspace/bin/mcp-stdio.js
-   ```
-3. Click Next.
-
-In a source checkout you can also run `pnpm start:stdio`. The tool set matches HTTP mode: `read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, the batch tools (`batch_search`, `apply_edits`, `read_slices`, `quick_outline`, `run_checks`), plus `execute` / `poll_execution` / `cancel_execution` when Code Mode is enabled.
-
-> **stdout is the protocol channel.** Any non-JSON-RPC output on stdout breaks the client's parser, so this entry redirects `console.log/info/debug` to stderr and does not start the `/web/` audit panel. Configuration is still loaded from `~/.gemini-workspace/config.jsonc`.
-
----
-
-## Running as a Background Service (`launchd` on macOS)
-
-Create `~/Library/LaunchAgents/dev.gemini-workspace.server.plist`:
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>dev.gemini-workspace.server</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/opt/homebrew/bin/node</string>
-    <string>--import</string>
-    <string>/ABSOLUTE/PATH/TO/gemini-workspace/bin/silence-sqlite-warning.js</string>
-    <string>/ABSOLUTE/PATH/TO/gemini-workspace/dist/cli.js</string>
-    <string>serve</string>
-  </array>
-  <key>WorkingDirectory</key><string>/ABSOLUTE/PATH/TO/gemini-workspace</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-    <key>HOME</key><string>/Users/YOUR_USERNAME</string>
-  </dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>/Users/YOUR_USERNAME/.devspace/logs/gemini-workspace.out.log</string>
-  <key>StandardErrorPath</key><string>/Users/YOUR_USERNAME/.devspace/logs/gemini-workspace.err.log</string>
-</dict>
-</plist>
-```
-
-Load it:
+### 4. Sync to Native WSL Filesystem & Start
 
 ```bash
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.gemini-workspace.server.plist
+# Mirror dist/ + bin/ + node_modules/ into ~/gs-runtime for fast cold starts
+bash scripts/sync-runtime.sh
+
+# Run directly (or install deploy/gemini-workspace.service.example via systemd)
+GEMINI_WORKSPACE_BACKENDS=~/.gemini-workspace/mcp_backends.json \
+  node --import ~/gs-runtime/bin/silence-sqlite-warning.js ~/gs-runtime/dist/cli.js serve
 ```
+
+Then register `https://your-machine.your-tailnet.ts.net:8443/mcp` in **Gemini Web -> Customize -> Connectors -> + Custom** and approve with your owner password from `~/.gemini-workspace/auth.json`.
 
 ---
 
-## Configuration (`~/.gemini-workspace/config.jsonc`)
+## Key Environment Variables
 
-```jsonc
-{
-  "configVersion": 1,
-  "server": {
-    "host": "127.0.0.1",
-    "port": 7676,
-    "publicBaseUrl": "https://your-machine.your-tailnet.ts.net"
-  },
-  "agy": {
-    "workspace": "~",
-    "holdMs": 45000,
-    "exposedTools": ["read_file", "write_file", "edit_file", "run_command", "manage_task"]
-  },
-  "codeMode": {
-    "enabled": true
-  },
-  "skills": {
-    "enabled": true,
-    "paths": []
-  },
-  "ui": {
-    "enabled": true
-  },
-  "activity": {
-    "enabled": true,
-    "maxCalls": 500
-  },
-  "oauth": {
-    "refreshTokenGraceSeconds": 300
-  }
-}
-```
+| Variable | Purpose | Default |
+|---|---|---|
+| `GEMINI_WORKSPACE_BACKENDS` | Path to JSONC `mcp_backends.json` | *(disabled if unset)* |
+| `GEMINI_WORKSPACE_IMAGE_PYTHON` | Python with Pillow for screenshot JPEG compression | `python3` |
+| `GEMINI_WORKSPACE_AGY_EXE` | Path to `agy` / `agy.exe` (as seen from WSL) | auto-detects `USERPROFILE` or `agy` |
+| `GEMINI_WORKSPACE_AGY_PANDOC` | Path to `pandoc` / `pandoc.exe` | `pandoc` |
+| `GEMINI_WORKSPACE_AGY_TMP` | Shared temp dir for long prompts & `.docx` conversion | `$TMPDIR/gemini-workspace-agy-tmp` |
+| `GEMINI_WORKSPACE_AGY_MAX_JOBS` | Max concurrent `dispatch_to_agy` jobs (1–4) | `2` |
 
 ---
 
-## CLI Reference
+## Local Stdio Mode
+
+For local MCP clients (e.g., Gemini Desktop App or automated acceptance testing), use the stdio entrypoint without OAuth or tunnels:
 
 ```bash
-gemini-workspace serve                        # Start OAuth + MCP + /web/ server
-gemini-workspace doctor                       # Verify config, OAuth DB, discovered skills & tools
-gemini-workspace init --public-url <https>    # Initialize config.jsonc and Owner Password
-gemini-workspace config show                  # Print resolved configuration
-gemini-workspace config set codeMode.enabled false
+node /path/to/gemini-workspace-gateway/bin/mcp-stdio.js
 ```
 
 ---
 
-## Acknowledgements & License
+## License & Acknowledgments
 
-- Originally forked from [@waishnav/devspace](https://github.com/Waishnav/devspace) for its clean OAuth 2.1 SQLite foundation, then stripped of ~79k lines of legacy surfaces and rebuilt around a pure Node.js deterministic Antigravity tool engine tailored for Google Gemini Web.
-- Batch coding tools (`batch_search`, `apply_edits`, `read_slices`, `quick_outline`, `run_checks`) are vendored and adapted from [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast) (MIT License, tuned with a 45s RPC budget for Gemini Web and synced via `scripts/sync-agy-fast.sh`).
-
-Licensed under the [MIT License](./LICENSE).
+- Licensed under the **[MIT License](./LICENSE)**.
+- Core server & OAuth/MCP foundation: [`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space) (MIT)
+- Batch tool implementations (`src/agy-fast/`): [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) (MIT)
+- Compatible Windows desktop GUI bridge: [`nandhakumar-murugan/gemini-antigravity-bridge`](https://github.com/nandhakumar-murugan/gemini-antigravity-bridge) (Apache-2.0, installed separately by the user)

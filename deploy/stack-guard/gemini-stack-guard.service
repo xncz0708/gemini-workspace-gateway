@@ -1,0 +1,13 @@
+[Unit]
+Description=Gemini Workspace Gateway stack guard
+After=network-online.target tailscaled.service gemini-workspace.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=GEMINI_STACK_GUARD_CONFIG=/etc/gemini-stack-guard/config.json
+ExecStart=/usr/local/bin/gemini-stack-guard.py
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=300

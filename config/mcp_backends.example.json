@@ -1,0 +1,184 @@
+{
+  // ────────────────────────────────────────────────────────────────────────────
+  //  mcp_backends.json — 网关的后端聚合配置
+  //  改完这个文件后：重启网关（例如 systemctl restart gemini-workspace）
+  //  格式为 JSONC，可以写注释、可以留尾逗号。
+  // ────────────────────────────────────────────────────────────────────────────
+  //
+  //  字段说明（每个 backend 条目）：
+  //    id           必填  后端唯一标识，出现在日志与工具描述前缀里
+  //    label        选填  工具描述里显示的人话名，缺省用 id
+  //    enabled      选填  缺省 true；false = 完全不启动
+  //    transport    必填  "stdio" | "http" | "sse"
+  //      stdio  → 另需 command（可执行路径）、args（数组）、cwd（工作目录）、env（选填）
+  //      http   → 另需 url（StreamableHTTP 端点）
+  //      sse    → 另需 url（旧式 SSE 端点）
+  //    timeoutMs    选填  单次调用超时，缺省取 gateway.defaultTimeoutMs（120000）
+  //    expose       安全  【白名单】只有列在这里的工具才会被暴露。
+  //                       空数组 = 什么都不暴露（绝不等价于"暴露全部"）
+  //    deny         安全  【硬屏蔽】即使在 expose 里也强制不暴露。
+  //                       用于与网关自身重名的工具，防止上游升级后悄悄混进来
+  //
+  //  ⚠ 代理变量：子进程启动时会被强制清空 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY，
+  //     并写入 NO_PROXY=127.0.0.1,localhost。无需在这里处理。
+  // ════════════════════════════════════════════════════════════════════════════
+
+  "gateway": {
+    "defaultTimeoutMs": 120000,
+    "idleRecycleMs": 3600000
+  },
+
+  "backends": [
+    {
+      "id": "antigravity-bridge",
+      "label": "腿B·反重力桥",
+      "enabled": true,
+      "transport": "stdio",
+
+      // WSL 里通过互操作拉起 Windows 进程。请按你本机路径修改（/mnt 路径 + Windows 绝对路径脚本参数）。
+      "command": "/mnt/c/path/to/gemini-antigravity-bridge/.venv/Scripts/python.exe",
+      "args": ["C:\\path\\to\\gemini-antigravity-bridge\\server.py"],
+      "cwd": "/mnt/c/path/to/gemini-antigravity-bridge",
+
+      "timeoutMs": 120000,
+
+      // ── 按工具打标：区分「花谁的钱」───────────────────────────────────────
+      // 同一个桥里，工具的额度归属并不一致，混用一个 label 会误导模型：
+      //   桌面I/O  → 纯本机 pyautogui/win32 调用，不唤醒任何模型，只花网页端额度
+      //   反重力派活 → 真的把任务注入 Antigravity 会话，消耗反重力额度
+      //   反重力查询 → 只读本地 brain/history/内存字典，不扣额度
+      "toolLabels": {
+        // 桌面 I/O：仅本地操作，不调用反重力模型
+        "take_screenshot": "本机·桌面",
+        "get_screen_info": "本机·桌面",
+        "get_active_window": "本机·桌面",
+        "focus_window": "本机·桌面",
+        "click_mouse": "本机·桌面",
+        "move_mouse": "本机·桌面",
+        "type_text": "本机·桌面",
+        "press_key": "本机·桌面",
+        "read_clipboard": "本机·桌面",
+        "copy_to_clipboard": "本机·桌面",
+        // 补充：滚轮/拖拽/关窗（也都是纯本地，不扣额度）
+        "scroll_screen": "本机·桌面",
+        "drag_mouse": "本机·桌面",
+        "close_window": "本机·桌面",
+        // 一次看全（截图+窗口列表+分辨率+鼠标位置），纯读，不扣额度
+        "inspect_desktop_overview": "本机·桌面",
+
+        // 只读状态/改本地记录 → 不扣额度
+        // （list_antigravity_conversations / get_antigravity_agent_report /
+        //   get_agent_status / terminate_task 已在 v3 全部移入 deny：
+        //   它们读的是桌面版 brain/ 会话库，与 agy 的 ~/.gemini/antigravity-cli/
+        //   不是同一套，留着必然串台。派活改走网关原生 dispatch_to_agy。）
+      },
+
+      // ── 白名单：14 个 = 桌面 I/O 核心 14 ────────────────────────────────────
+      //  v3 起，3 个派活工具与 4 个反重力读状态工具已移入 deny；
+      //  v3.1 起，3 个低频工具（通知/HUD/项目档备注）移入下方留白注释，
+      //  派活/查活改由网关原生工具 dispatch_to_agy / check_agy_task 承担。
+      "expose": [
+        // 【桌面 I/O · 本机「看 → 定位 → 点 → 滚 → 拖 → 输入 → 取回」闭环】
+        "take_screenshot",
+        "get_screen_info",
+        "get_active_window",
+        "focus_window",
+        "click_mouse",
+        "move_mouse",
+        "type_text",
+        "press_key",
+        "read_clipboard",
+        "copy_to_clipboard",
+        "scroll_screen",
+        "drag_mouse",
+        "close_window",
+
+        // 【一次看全 · 纯读】截图+窗口列表+分辨率+鼠标位置，一次调用替代三次
+        "inspect_desktop_overview"
+
+        // ── 留白 12 个：想用就取消下面注释（每次改完需重启网关）─────────────
+        //
+        // 【低频反馈 / 项目档 · v3.1 移出白名单的 3 个】
+        // "show_desktop_notification",
+        // "show_desktop_reasoning_indicator",
+        // "sync_project_to_gemini",
+        //
+        // 【窗口状态 · 2 个】用 press_key 发 win+up/down 可替代，优先级低
+        // "maximize_window",
+        // "minimize_window",
+        //
+        // 【系统控制 · 5 个】亮度两个走 WMI，部分笔记本/外接屏调不动，开前先单测
+        // "get_system_telemetry",
+        // "set_screen_brightness",
+        // "get_screen_brightness",
+        // "open_system_setting",
+        // "speak_to_user",
+        //
+        // 【高阶封装 · 2 个，建议长期不开】
+        //   perform_computer_task 禁止用命令行且写 ALWAYS USE THIS TOOL FIRST，会降级并抢优先级
+        //   execute_action_plan 批量执行无中间校验点，点歪了后面全错
+        // "perform_computer_task",
+        // "execute_action_plan"
+      ],
+
+      // ── 硬屏蔽：与网关重名 / 项目内部 / 隐私风险 ──────────────────────────
+      "deny": [
+        // ── v3：旧反重力派活层整体下线（7 个）──────────────────────────────
+        // 派活 3 个：绕过 dispatch_to_agy 的后门，必须硬屏蔽
+        "run_agent_task",
+        "send_spark_to_antigravity_task",
+        "inject_message",
+        // 读状态 4 个：读桌面版 brain/ 会话库，与 agy 会话库不同源，留着会串台
+        "list_antigravity_conversations",
+        "get_antigravity_agent_report",
+        "get_agent_status",
+        "terminate_task",
+        // 与网关自身工具重名，暴露会让 Gemini 看到两条同名工具
+        "read_file",
+        "write_file",
+        "edit_file",
+        // 与网关 run_command / 文件工具功能重复
+        "run_system_command",
+        "run_batch_commands",
+        "append_file",
+        "batch_write_files",
+        "create_full_project",
+        "list_directory",
+        "git_quick_status",
+        // 项目内部记账 / 多智能体看板，与本网关无关
+        "get_bridge_history",
+        "save_session_note",
+        "get_session_notes",
+        "claim_agent_task",
+        "release_agent_task",
+        "get_multi_agent_board",
+        // sync_project_to_gemini 已移到 expose（用户需要反重力→网关的项目档同步）
+        "request_spark_connected_app_action",
+        "get_spark_connected_apps_catalog",
+        "get_security_audit_log",
+        // 隐私：不该被默认打开摄像头
+        "capture_camera_photo",
+        // swarm_* 录制/回放，持续占资源且与两池协作无关
+        "swarm_submit_task",
+        "swarm_register_agent",
+        "swarm_update_status",
+        "swarm_get_snapshot",
+        "swarm_release_agent",
+        "swarm_show",
+        "swarm_hide",
+        "swarm_begin_recording",
+        "swarm_end_recording",
+        "swarm_list_windows",
+        "swarm_replay_start",
+        "swarm_replay_stop",
+        "swarm_get_stats",
+        "swarm_stop_all",
+        "swarm_capture_frame",
+        // argon_* 视频字幕，与本项目无关
+        "argon_create_instagram_reel",
+        "argon_reframe_to_vertical",
+        "argon_generate_subtitles"
+      ]
+    }
+  ]
+}
