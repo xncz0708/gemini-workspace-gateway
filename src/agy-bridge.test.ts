@@ -210,7 +210,7 @@ test(
     assert.ok(transportB.sessionId, "Sub Agent B received Mcp-Session-Id");
     assert.notEqual(transportA.sessionId, transportB.sessionId);
 
-    // 2. Verify exposed tools (5 agy + 5 agy-fast + 3 Code Mode + 2 async agy
+    // 2. Verify exposed tools (5 agy + 6 agy-fast + 3 Code Mode + 2 async agy
     //    dispatch) and cleaned JSON schemas + skills instructions
     assert.match(subAgentA.getInstructions() ?? "", /demo-skill/);
     const { tools } = await subAgentA.listTools();
@@ -224,6 +224,7 @@ test(
         "dispatch_to_agy",
         "edit_file",
         "execute",
+        "inspect_paths",
         "manage_task",
         "poll_execution",
         "quick_outline",
