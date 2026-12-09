@@ -8,6 +8,7 @@ import {
   type QuickOutlineInput,
   type ReadSlicesInput,
 } from "./agy-fast/tools/read-slices.js";
+import { runInspectPaths, type InspectPathsInput } from "./agy-fast/tools/inspect-paths.js";
 import { runChecks, type RunChecksInput } from "./agy-fast/tools/run-checks.js";
 import { MCP_CALL_BUDGET_SEC } from "./agy-fast/utils/exec-utils.js";
 import { cleanGeminiToolSchema } from "./schema-clean.js";
@@ -177,6 +178,23 @@ const DEFINITIONS: FastToolDefinition[] = [
       required: ["cwd", "commands"],
     },
   },
+  {
+    name: "inspect_paths",
+    description:
+      "Read-only batch stat and shallow directory listing for up to 40 relative/absolute paths (existence, file/dir/link, size, mode, mtime, optional dir entries). Use instead of run_command ls/stat/du for zero-prompt inspection.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        cwd: CWD,
+        paths: { type: "array", minItems: 1, maxItems: 40, items: { type: "string" } },
+        listDepth: { type: "integer", minimum: 0, maximum: 2 },
+        maxEntriesPerDir: { type: "integer", minimum: 1, maximum: 100 },
+        includeHidden: { type: "boolean" },
+        maxChars: { type: "integer", minimum: 500, maximum: 8800 },
+      },
+      required: ["cwd", "paths"],
+    },
+  },
 ];
 
 const RUNNERS: Record<string, (args: Record<string, unknown>) => Promise<FastResult>> = {
@@ -185,6 +203,7 @@ const RUNNERS: Record<string, (args: Record<string, unknown>) => Promise<FastRes
   read_slices: (args) => runReadSlices(args as unknown as ReadSlicesInput),
   quick_outline: (args) => runQuickOutline(args as unknown as QuickOutlineInput),
   run_checks: (args) => runChecks(args as unknown as RunChecksInput),
+  inspect_paths: (args) => runInspectPaths(args as unknown as InspectPathsInput),
 };
 
 export function fastToolDefinitions(): FastToolDefinition[] {

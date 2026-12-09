@@ -31,7 +31,7 @@ import { logEvent, requestIp, requestPath } from "./logger.js";
 import { SingleUserOAuthProvider } from "./oauth-provider.js";
 import { shutdownHttpServer } from "./server-shutdown.js";
 import { discoverLocalSkills, formatSkillsForInstructions } from "./skills.js";
-import { withToolAnnotations } from "./tool-annotations.js";
+import { filterToolsForExposure, withToolAnnotations } from "./tool-annotations.js";
 import { GEMINI_WORKSPACE_VERSION } from "./version.js";
 
 export interface RunningServer {
@@ -346,14 +346,15 @@ export async function createServer(
             error: error instanceof Error ? error.message : String(error),
           });
         }
+        const annotatedTools = [
+          ...agyTools,
+          ...fastToolDefinitions(),
+          ...agyDispatchToolDefinitions(),
+          ...extraTools,
+          ...backendTools,
+        ].map((tool) => withToolAnnotations(tool));
         return {
-          tools: [
-            ...agyTools,
-            ...fastToolDefinitions(),
-            ...agyDispatchToolDefinitions(),
-            ...extraTools,
-            ...backendTools,
-          ].map((tool) => withToolAnnotations(tool)),
+          tools: filterToolsForExposure(annotatedTools, { codeModeEnabled: Boolean(codeMode) }),
         };
       });
 

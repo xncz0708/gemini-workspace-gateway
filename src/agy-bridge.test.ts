@@ -359,20 +359,25 @@ test(
         code: `
           await tools.write_file({ Path: ${JSON.stringify(batchFile)}, Content: "line1\\nline2\\n", Overwrite: true });
           const r = await tools.read_file({ Path: ${JSON.stringify(batchFile)} });
+          const miss = await tools.tryCall("read_file", { Path: ${JSON.stringify(batchFile + ".missing")} });
+          let tries = 0;
+          const retried = await retry(async () => { tries += 1; if (tries < 2) throw new Error("transient"); return tries; }, 3, 10);
           console.log("batch ok");
-          return { containsLine2: r.text.includes("line2") };
+          return { containsLine2: r.text.includes("line2"), missOk: miss.ok, retried };
         `,
       },
     });
     const execSnap = JSON.parse((execRes.content as Array<{ text?: string }>)[0]?.text ?? "{}") as {
       status: string;
-      result?: { containsLine2?: boolean };
+      result?: { containsLine2?: boolean; missOk?: boolean; retried?: number };
       calls?: Array<{ tool: string }>;
       logs?: string[];
     };
     assert.equal(execSnap.status, "completed");
     assert.equal(execSnap.result?.containsLine2, true);
-    assert.equal(execSnap.calls?.length, 2);
+    assert.equal(execSnap.result?.missOk, false);
+    assert.equal(execSnap.result?.retried, 2);
+    assert.equal(execSnap.calls?.length, 3);
 
     const asyncExecRes = await subAgentA.callTool({
       name: "execute",

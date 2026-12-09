@@ -111,6 +111,7 @@ test("stdio server exposes the agy tools, fast tools, and code mode tools", asyn
       "dispatch_to_agy",
       "edit_file",
       "execute",
+      "inspect_paths",
       "manage_task",
       "poll_execution",
       "quick_outline",
@@ -142,6 +143,7 @@ test("stdio server omits code mode tools when the feature is disabled", async ()
       "check_agy_task",
       "dispatch_to_agy",
       "edit_file",
+      "inspect_paths",
       "manage_task",
       "quick_outline",
       "read_file",
@@ -169,6 +171,7 @@ test("stdio server annotates tools so clients can distinguish reads from writes"
       "batch_search",
       "read_slices",
       "quick_outline",
+      "inspect_paths",
     ]) {
       assert.deepEqual(
         byName.get(name)?.annotations,

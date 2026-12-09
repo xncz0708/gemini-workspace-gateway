@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getToolAnnotations } from "./tool-annotations.js";
+import { filterToolsForExposure, getToolAnnotations, withToolAnnotations } from "./tool-annotations.js";
 
 test("read-only desktop and filesystem tools default to readOnlyHint: true", () => {
   for (const name of [
@@ -8,6 +8,7 @@ test("read-only desktop and filesystem tools default to readOnlyHint: true", () 
     "batch_search",
     "read_slices",
     "quick_outline",
+    "inspect_paths",
     "poll_execution",
     "check_agy_task",
     "take_screenshot",
@@ -47,4 +48,34 @@ test("mutating and open-world tools never claim readOnlyHint", () => {
   ]) {
     assert.equal(getToolAnnotations(name, {}).readOnlyHint, false, `${name} must not be read-only`);
   }
+});
+
+test("GEMINI_WORKSPACE_COLLAPSE_MUTATING_TOOLS=1 collapses scattered write tools into execute", () => {
+  const sample = [
+    "read_file", "batch_search", "inspect_paths", "poll_execution", "take_screenshot",
+    "write_file", "edit_file", "apply_edits", "run_command", "run_checks", "click_mouse",
+    "execute", "cancel_execution", "dispatch_to_agy",
+  ].map((name) => withToolAnnotations({ name, description: name, inputSchema: {} }, {}));
+
+  // Default off: all tools exposed
+  assert.equal(filterToolsForExposure(sample, { codeModeEnabled: true, env: {} }).length, sample.length);
+
+  // Enabled with codeMode: only read-only + execute/cancel_execution/dispatch_to_agy exposed
+  const collapsed = filterToolsForExposure(sample, {
+    codeModeEnabled: true,
+    env: { GEMINI_WORKSPACE_COLLAPSE_MUTATING_TOOLS: "1" },
+  }).map((t) => t.name);
+  assert.deepEqual(collapsed, [
+    "read_file", "batch_search", "inspect_paths", "poll_execution", "take_screenshot",
+    "execute", "cancel_execution", "dispatch_to_agy",
+  ]);
+
+  // Safety: never collapse if codeMode is disabled
+  assert.equal(
+    filterToolsForExposure(sample, {
+      codeModeEnabled: false,
+      env: { GEMINI_WORKSPACE_COLLAPSE_MUTATING_TOOLS: "1" },
+    }).length,
+    sample.length,
+  );
 });

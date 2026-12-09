@@ -12,10 +12,10 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const text = (r: Awaited<ReturnType<typeof callFastTool>>) =>
   r.content.map((c) => ("text" in c ? c.text : "")).join("");
 
-test("exposes all five agy-fast tools with Gemini-safe schemas", () => {
+test("exposes all six agy-fast tools with Gemini-safe schemas", () => {
   const defs = fastToolDefinitions();
   assert.deepEqual(defs.map((d) => d.name).sort(), [
-    "apply_edits", "batch_search", "quick_outline", "read_slices", "run_checks",
+    "apply_edits", "batch_search", "inspect_paths", "quick_outline", "read_slices", "run_checks",
   ]);
   const json = JSON.stringify(defs);
   for (const banned of ["$schema", "additionalProperties", "$defs", "\"const\""]) {
@@ -38,6 +38,16 @@ test("rejects relative or missing cwd", async () => {
   assert.equal(res.isError, true);
   assert.match(text(res), /absolute/);
   assert.equal((await callFastTool("quick_outline", { paths: ["a.ts"] })).isError, true);
+});
+
+test("inspect_paths stats files, lists directories, and reports missing entries", async () => {
+  const res = await callFastTool("inspect_paths", { cwd: dir, paths: [".", "a.ts", "does-not-exist.txt"], listDepth: 1 });
+  assert.notEqual(res.isError, true);
+  const out = text(res);
+  assert.match(out, /\. => dir/);
+  assert.match(out, /- a\.ts \[file,/);
+  assert.match(out, /a\.ts => file/);
+  assert.match(out, /does-not-exist\.txt => missing/);
 });
 
 test("batch_search, quick_outline, apply_edits and run_checks run against a real directory", async () => {

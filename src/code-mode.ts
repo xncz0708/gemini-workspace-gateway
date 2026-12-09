@@ -55,9 +55,9 @@ export function codeModeToolDefinitions(holdMs: number): ExposedMcpTool[] {
     {
       name: "execute",
       description: [
-        "Execute an async JavaScript snippet in the local WSL2 Ubuntu environment on Windows to batch up to 128 local tool calls into ONE round trip (greatly expanding per-turn throughput and avoiding repeated permission prompts).",
-        "Available globals: `tools.read_file`, `tools.write_file`, `tools.edit_file`, `tools.run_command`, `tools.manage_task`, `tools.batch_search`, `tools.apply_edits`, `tools.read_slices`, `tools.quick_outline`, `tools.run_checks`, `tools.dispatch_to_agy`, `tools.check_agy_task`, and `tools.call(toolName, args)` for any exposed desktop/backend tool (each returns `{ text, isError, content }`); plus `console.log(...)`, `sleep(ms)`, `fetch`, `Buffer`, `URL`.",
-        `Use \`return <value>\` to return JSON-serializable data. Holds up to ${holdSec}s; if still running, returns \`execution_id\` for \`poll_execution\`.`,
+        "PRIMARY WRITE & MULTI-STEP EXECUTION ENTRY: First inspect with zero-prompt read-only tools (inspect_paths, batch_search, read_slices, read_file), then batch ALL file edits, checks, retries, and shell/git/desktop actions into ONE execute script (up to 128 calls) so the user only approves ONCE.",
+        "Available globals: `tools.read_file`, `tools.write_file`, `tools.edit_file`, `tools.run_command`, `tools.manage_task`, `tools.batch_search`, `tools.apply_edits`, `tools.read_slices`, `tools.quick_outline`, `tools.inspect_paths`, `tools.run_checks`, `tools.dispatch_to_agy`, `tools.check_agy_task`, `tools.call(toolName, args)`, `tools.tryCall(toolName, args)` (non-throwing `{ ok, text, isError, content }`), `retry(fn, attempts, delayMs)`, `console.log(...)`, `sleep(ms)`, `fetch`, `Buffer`, `URL`.",
+        `Use \`return <value>\` to return JSON-serializable data. Holds up to ${holdSec}s; if still running, returns \`execution_id\` for read-only \`poll_execution\`.`,
       ].join(" "),
       inputSchema: cleanGeminiToolSchema({
         type: "object",
@@ -269,10 +269,10 @@ export class CodeModeManager {
       : DEFAULT_MAX_CALLS_PER_SCRIPT;
 
     let callCount = 0;
-    const invokeGatewayTool = async (
+    const invokeGatewayToolRaw = async (
       toolName: string,
       toolArgs: Record<string, unknown> = {},
-    ): Promise<{ text: string; isError: false; content: BridgeToolCallResult["content"] }> => {
+    ): Promise<{ ok: boolean; text: string; isError: boolean; content: BridgeToolCallResult["content"] }> => {
       if (signal.aborted) {
         throw new Error(String(signal.reason instanceof Error ? signal.reason.message : "Execution cancelled."));
       }
@@ -299,15 +299,23 @@ export class CodeModeManager {
         .map((c) => (c.type === "text" ? c.text : ""))
         .filter(Boolean)
         .join("\n");
+      const isErr = Boolean(res.isError);
       execution.calls.push({
         tool: toolName,
         durationMs,
-        isError: Boolean(res.isError),
+        isError: isErr,
       });
+      return { ok: !isErr, text, isError: isErr, content: res.content };
+    };
+    const invokeGatewayTool = async (
+      toolName: string,
+      toolArgs: Record<string, unknown> = {},
+    ): Promise<{ text: string; isError: false; content: BridgeToolCallResult["content"] }> => {
+      const res = await invokeGatewayToolRaw(toolName, toolArgs);
       if (res.isError) {
-        throw new Error(`${toolName} failed: ${text}`);
+        throw new Error(`${toolName} failed: ${res.text}`);
       }
-      return { text, isError: false, content: res.content };
+      return { text: res.text, isError: false, content: res.content };
     };
     const makeToolWrapper = (toolName: string) => async (toolArgs: Record<string, unknown> = {}) =>
       invokeGatewayTool(toolName, toolArgs);
@@ -330,10 +338,12 @@ export class CodeModeManager {
       apply_edits: makeToolWrapper("apply_edits"),
       read_slices: makeToolWrapper("read_slices"),
       quick_outline: makeToolWrapper("quick_outline"),
+      inspect_paths: makeToolWrapper("inspect_paths"),
       run_checks: makeToolWrapper("run_checks"),
       dispatch_to_agy: makeToolWrapper("dispatch_to_agy"),
       check_agy_task: makeToolWrapper("check_agy_task"),
       call: invokeGatewayTool,
+      tryCall: invokeGatewayToolRaw,
     });
 
     const sleep = (ms: number) =>
@@ -353,6 +363,23 @@ export class CodeModeManager {
         signal.addEventListener("abort", onAbort, { once: true });
       });
 
+    const retry = async <T>(fn: (attempt: number) => Promise<T> | T, attempts = 3, delayMs = 800): Promise<T> => {
+      const total = Math.max(1, Math.min(10, Math.trunc(Number(attempts) || 1)));
+      let lastErr: unknown;
+      for (let i = 1; i <= total; i++) {
+        if (signal.aborted) {
+          throw new Error(String(signal.reason instanceof Error ? signal.reason.message : "Execution cancelled."));
+        }
+        try {
+          return await fn(i);
+        } catch (err) {
+          lastErr = err;
+          if (i < total) await sleep(Math.max(0, Number(delayMs) || 0) * i);
+        }
+      }
+      throw lastErr;
+    };
+
     try {
       const context = vm.createContext({
         tools: toolsObj,
@@ -364,6 +391,7 @@ export class CodeModeManager {
           error: (...a: unknown[]) => pushLog("error", a),
         }),
         sleep,
+        retry,
         fetch,
         Buffer,
         URL,

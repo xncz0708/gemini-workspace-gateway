@@ -68,6 +68,13 @@ const FILESYSTEM_READ_TOOLS = new Set([
   "batch_search",
   "read_slices",
   "quick_outline",
+  "inspect_paths",
+]);
+
+const COLLAPSE_KEEP_MUTATING_TOOLS = new Set([
+  "execute",
+  "cancel_execution",
+  "dispatch_to_agy",
 ]);
 
 const SAFE_UI_TOOLS = new Set([
@@ -93,6 +100,25 @@ const OPEN_WORLD_TOOLS = new Set([
 export function strictReadPromptsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.GEMINI_WORKSPACE_STRICT_READ_PROMPTS?.trim().toLowerCase();
   return raw === "1" || raw === "true" || raw === "yes";
+}
+
+export function collapseMutatingToolsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env.GEMINI_WORKSPACE_COLLAPSE_MUTATING_TOOLS?.trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes";
+}
+
+export function filterToolsForExposure<T extends AnnotatableTool>(
+  tools: T[],
+  options: { codeModeEnabled: boolean; env?: NodeJS.ProcessEnv },
+): T[] {
+  const env = options.env ?? process.env;
+  if (!options.codeModeEnabled || !collapseMutatingToolsEnabled(env)) {
+    return tools;
+  }
+  return tools.filter((tool) => {
+    const ann = tool.annotations ?? getToolAnnotations(tool.name, env);
+    return ann.readOnlyHint === true || COLLAPSE_KEEP_MUTATING_TOOLS.has(tool.name);
+  });
 }
 
 export function getToolAnnotations(

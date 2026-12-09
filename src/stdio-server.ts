@@ -16,7 +16,7 @@ import {
   type McpBackends,
 } from "./mcp-backends.js";
 import { discoverLocalSkills, formatSkillsForInstructions } from "./skills.js";
-import { withToolAnnotations } from "./tool-annotations.js";
+import { filterToolsForExposure, withToolAnnotations } from "./tool-annotations.js";
 import { GEMINI_WORKSPACE_VERSION } from "./version.js";
 
 export interface StdioServerOptions {
@@ -75,14 +75,15 @@ export function createStdioMcpServer(options: StdioServerOptions): Server {
         // Aggregation must never fail the list request.
       }
     }
+    const annotatedTools = [
+      ...agyTools,
+      ...fastToolDefinitions(),
+      ...agyDispatchToolDefinitions(),
+      ...extraTools,
+      ...backendTools,
+    ].map((tool) => withToolAnnotations(tool));
     return {
-      tools: [
-        ...agyTools,
-        ...fastToolDefinitions(),
-        ...agyDispatchToolDefinitions(),
-        ...extraTools,
-        ...backendTools,
-      ].map((tool) => withToolAnnotations(tool)),
+      tools: filterToolsForExposure(annotatedTools, { codeModeEnabled: Boolean(codeMode) }),
     };
   });
 
