@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,12 +54,28 @@ const {
   callAgyDispatchTool,
 } = await import("./agy-dispatch.js");
 
+if (process.platform === "win32") {
+  const agyFixture = join(dir, "fake-agy.cjs");
+  const pandocFixture = join(dir, "fake-pandoc.cjs");
+  writeFileSync(agyFixture, [
+    'const fs = require("node:fs");',
+    'if (process.argv[2] === "usage") { fs.appendFileSync(' + JSON.stringify(usageCounter) + ', "call\\n"); console.log(JSON.stringify({command:{data:{groups:[{name:"Gemini Models", buckets:[{remaining_fraction:0.85}]}]}}})); }',
+    'else { fs.writeFileSync(' + JSON.stringify(argsLog) + ', process.argv.slice(2).join(" ")); setTimeout(() => console.log(JSON.stringify({conversation_id:"v31-conv",status:"SUCCESS",response:"v31-ok",usage:{input_tokens:1}})), 200); }',
+  ].join("\n"));
+  writeFileSync(pandocFixture, [
+    'if (process.env.FAKE_PANDOC_FAIL === "1") { console.error("mock pandoc error"); process.exit(2); }',
+    'require("node:fs").writeFileSync(process.argv[6], "PLAIN_TEXT_FROM:" + require("node:path").basename(process.argv[2]));',
+  ].join("\n"));
+  _configureAgyDispatchForTests({ spawnCli: (cmd, args, options) => spawn(process.execPath,
+    [cmd === fakePandoc ? pandocFixture : agyFixture, ...args], options) });
+}
+
 const text = (r: Awaited<ReturnType<typeof callAgyDispatchTool>>) =>
   r.content.map((c) => c.text).join("");
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 after(() => {
-  _configureAgyDispatchForTests({ now: undefined, resetQuota: true, resetOptions: true });
+  _configureAgyDispatchForTests({ now: undefined, resetQuota: true, resetOptions: true, spawnCli: undefined });
   rmSync(dir, { recursive: true, force: true });
 });
 

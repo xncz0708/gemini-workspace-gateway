@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,6 +12,12 @@ import type { ServerConfig } from "./config.js";
 import { SingleUserOAuthProvider } from "./oauth-provider.js";
 import { cleanGeminiToolSchema } from "./schema-clean.js";
 import { createServer } from "./server.js";
+
+const win = process.platform === "win32";
+const ps = (s: string) => "'" + s.replaceAll("'", "''") + "'";
+const waitAndPrint = (seconds: number, message: string, code?: number) => win
+  ? `Start-Sleep -Milliseconds ${seconds * 1000}; Write-Output '${message}'${code === undefined ? "" : `; exit ${code}`}`
+  : `sleep ${seconds} && echo ${message}${code === undefined ? "" : ` && exit ${code}`}`;
 
 // Minimal valid 1x1 red PNG
 const TINY_PNG_BASE64 =
@@ -72,7 +78,11 @@ test(
   "end-to-end AGY MCP bridge: tools, PNG read, multi-subagent concurrency, 10s+ single-call hold, and session isolation",
   async (t: TestContext) => {
     const root = await mkdtemp(join(tmpdir(), "gemini-workspace-agy-e2e-"));
-    t.after(() => rm(root, { recursive: true, force: true }));
+    const cleanups: Array<() => Promise<unknown>> = [];
+    t.after(async () => {
+      for (const cleanup of cleanups.reverse()) await cleanup();
+      await rm(root, { recursive: true, force: true, maxRetries: 3 });
+    });
 
     const stateDir = join(root, "state");
     const agyHome = join(root, "agy-home");
@@ -182,9 +192,11 @@ test(
     const running = await createServer(baseServerConfig);
     const httpServer = running.app.listen(port, "127.0.0.1");
     await new Promise<void>((r) => httpServer.once("listening", r));
-    t.after(async () => {
-      await new Promise<void>((r) => httpServer.close(() => r()));
-      await running.close();
+    cleanups.push(async () => {
+      await Promise.all([
+        new Promise<void>((r) => { httpServer.close(() => r()); httpServer.closeAllConnections(); }),
+        running.close(),
+      ]);
     });
 
     const authHeaders = { Authorization: `Bearer ${tokens.access_token}` };
@@ -200,7 +212,7 @@ test(
     const subAgentB = new Client({ name: "gemini-subagent-b", version: "1.0.0" });
 
     await Promise.all([subAgentA.connect(transportA), subAgentB.connect(transportB)]);
-    t.after(async () => {
+    cleanups.push(async () => {
       await subAgentA.close();
       await subAgentB.close();
     });
@@ -278,7 +290,7 @@ test(
       subAgentA.callTool({
         name: "run_command",
         arguments: {
-          CommandLine: "sleep 1.2 && echo SUB_A_OK",
+          CommandLine: waitAndPrint(win ? 2 : 1.2, "SUB_A_OK"),
           WaitMsBeforeAsync: 5000,
           toolSummary: "Parallel A",
         },
@@ -286,7 +298,7 @@ test(
       subAgentB.callTool({
         name: "run_command",
         arguments: {
-          CommandLine: "sleep 1.2 && echo SUB_B_OK",
+          CommandLine: waitAndPrint(win ? 2 : 1.2, "SUB_B_OK"),
           WaitMsBeforeAsync: 5000,
           toolSummary: "Parallel B",
         },
@@ -294,8 +306,8 @@ test(
     ]);
     const parallelElapsed = Date.now() - parallelStart;
     assert.ok(
-      parallelElapsed < 2_300,
-      `Expected parallel execution (<2300ms), got ${parallelElapsed}ms`,
+      parallelElapsed < (win ? 3_900 : 2_300),
+      `Expected parallel execution, got ${parallelElapsed}ms`,
     );
     assert.match(
       (resA.content as Array<{ text?: string }>)[0]?.text ?? "",
@@ -311,7 +323,7 @@ test(
     const heldCmdRes = await subAgentA.callTool({
       name: "run_command",
       arguments: {
-        CommandLine: "sleep 2.0 && echo HELD_ONE_SHOT_DONE",
+        CommandLine: waitAndPrint(2, "HELD_ONE_SHOT_DONE"),
         WaitMsBeforeAsync: 600,
         toolSummary: "Held sync command",
       },
@@ -325,7 +337,7 @@ test(
     const longCmdRes = await subAgentA.callTool({
       name: "run_command",
       arguments: {
-        CommandLine: "sleep 7.5 && echo LONG_ASYNC_DONE && exit 42",
+        CommandLine: waitAndPrint(7.5, "LONG_ASYNC_DONE", 42),
         WaitMsBeforeAsync: 600,
         toolSummary: "Long async command",
       },
@@ -446,6 +458,7 @@ test(
       }),
     });
     assert.equal(staleResp.status, 200);
+    await staleResp.arrayBuffer();
   },
 );
 
@@ -502,7 +515,8 @@ test("deterministic agy 1.5.10 parity contracts: validation, read_file paginatio
   const w1 = await bridge.callTool("s1", "write_file", { Path: f1, Content: "first" });
   assert.equal(w1.isError, undefined);
   assert.match((w1.content[0] as { text: string }).text, /Created file\.$/);
-  await chmod(f1, 0o755);
+  if (!win) await chmod(f1, 0o755);
+  const fileMode = (await stat(f1)).mode & 0o777;
 
   const wConflict = await bridge.callTool("s1", "write_file", { Path: f1, Content: "nope" });
   assert.equal(wConflict.isError, true);
@@ -520,7 +534,7 @@ test("deterministic agy 1.5.10 parity contracts: validation, read_file paginatio
   const wAppend = await bridge.callTool("s1", "write_file", { Path: f1, Content: "second", Append: true });
   assert.equal(wAppend.isError, undefined);
   assert.equal(await readFile(f1, "utf8"), "first\nsecond");
-  assert.equal((await stat(f1)).mode & 0o777, 0o755);
+  assert.equal((await stat(f1)).mode & 0o777, win ? fileMode : 0o755);
 
   // 4. edit_file: multi-occurrence non-overlapping, CRLF normalization, regex metachar safety, LCS +A/-R
   const crlfPath = join(workspace, "crlf.txt");
@@ -581,17 +595,18 @@ test("deterministic agy 1.5.10 parity contracts: validation, read_file paginatio
 
   // 6. run_command: true PTY (isatty + CRLF), real user HOME inheritance, and 10,240-byte middle truncation
   const ptyCheck = await bridge.callTool("s1", "run_command", {
-    CommandLine: '[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && echo "PTY_OK HOME=$HOME"',
+    CommandLine: win ? 'Write-Output ("PIPE_OK HOME=" + $env:HOME)' : '[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && echo "PTY_OK HOME=$HOME"',
     WaitMsBeforeAsync: 5000,
     toolSummary: "Verify PTY and HOME",
   });
   const ptyTxt = (ptyCheck.content[0] as { text: string }).text;
-  assert.match(ptyTxt, /PTY_OK HOME=/);
+  assert.match(ptyTxt, win ? /PIPE_OK HOME=/ : /PTY_OK HOME=/);
   assert.equal(ptyTxt.includes(`HOME=${agyHome}`), false, "Should inherit real user HOME rather than isolated agyHome");
-  assert.ok(ptyTxt.includes("\r\n"), "PTY output should preserve CRLF line endings");
+  if (!win) assert.ok(ptyTxt.includes("\r\n"), "PTY output should preserve CRLF line endings");
+  else assert.ok(ptyTxt.toLowerCase().includes(homedir().toLowerCase()), "Native pipe shell sets HOME to os.homedir");
 
   const bigRes = await bridge.callTool("s1", "run_command", {
-    CommandLine: "python3 -c 'print(\"Z\" * 15000)'",
+    CommandLine: win ? "Write-Output ('Z' * 15000)" : "python3 -c 'print(\"Z\" * 15000)'",
     WaitMsBeforeAsync: 5000,
     toolSummary: "Big output",
   });
@@ -604,7 +619,7 @@ test("deterministic agy 1.5.10 parity contracts: validation, read_file paginatio
 
   // 7. manage_task: interactive send_input + hard process-group kill + cross-session isolation
   const bgInteractive = await bridge.callTool("s1", "run_command", {
-    CommandLine: "python3 -u -c 'import sys; line = sys.stdin.readline().strip(); print(\"ECHO:\" + line)'",
+    CommandLine: win ? "[Console]::WriteLine('ECHO:' + [Console]::ReadLine())" : "python3 -u -c 'import sys; line = sys.stdin.readline().strip(); print(\"ECHO:\" + line)'",
     WaitMsBeforeAsync: 500,
     IsDaemon: true,
     toolSummary: "Interactive reader",
@@ -634,14 +649,23 @@ test("deterministic agy 1.5.10 parity contracts: validation, read_file paginatio
 
   // Process-group kill check (no orphan child processes)
   const pidFile = join(workspace, "child.pid");
+  const sleeper = join(workspace, "node-sleeper.mjs");
+  if (win) await writeFile(sleeper, "setTimeout(() => {}, 60000)");
+  const windowsTree = "$child = Start-Process -FilePath " + ps(process.execPath) + " -ArgumentList @([char]34 + "
+    + ps(sleeper) + " + [char]34) -WindowStyle Hidden -PassThru; Set-Content -LiteralPath " + ps(pidFile)
+    + " -Value $child.Id; Wait-Process -Id $child.Id";
   const bgTree = await bridge.callTool("s1", "run_command", {
-    CommandLine: `python3 -c 'import os, subprocess, time; p = subprocess.Popen(["sleep", "60"]); open(${JSON.stringify(pidFile)}, "w").write(str(p.pid)); time.sleep(60)'`,
+    CommandLine: win ? windowsTree : `python3 -c 'import os, subprocess, time; p = subprocess.Popen(["sleep", "60"]); open(${JSON.stringify(pidFile)}, "w").write(str(p.pid)); time.sleep(60)'`,
     WaitMsBeforeAsync: 600,
     IsDaemon: true,
     toolSummary: "Spawn child sleeper",
   });
   const treeTaskId = (bgTree.content[0] as { text: string }).text.match(/task id: (\S+)/)![1]!;
-  const childPid = Number((await readFile(pidFile, "utf8")).trim());
+  let childPid = 0;
+  for (let n = 0; !childPid && n < 20; n++) {
+    childPid = Number((await readFile(pidFile, "utf8").catch(() => "")).trim());
+    if (!childPid) await new Promise((r) => setTimeout(r, 40));
+  }
   assert.ok(childPid > 1);
 
   const killRes = await bridge.callTool("s1", "manage_task", {
@@ -655,6 +679,12 @@ test("deterministic agy 1.5.10 parity contracts: validation, read_file paginatio
     process.kill(childPid, 0);
   } catch {
     childAlive = false;
+  }
+  if (win && childAlive) {
+    for (let n = 0; childAlive && n < 26; n++) {
+      await new Promise((r) => setTimeout(r, 100));
+      try { process.kill(childPid, 0); } catch { childAlive = false; }
+    }
   }
   assert.equal(childAlive, false, "Descendant sleep process must be killed with the task");
 

@@ -22,7 +22,7 @@
  *      `read_file(*)` allow-list is in place).
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { isWindows, scopedPath, toolsRestricted } from "./platform/paths.js";
 import { findWindowsExe, resolveNativeAgy } from "./platform/spawn-utils.js";
 import { terminateWindowsChild } from "./platform/process-tree.js";
@@ -181,12 +181,16 @@ interface QuotaReading {
 let quotaCache: QuotaReading | undefined;
 let quotaInFlight: Promise<QuotaReading> | undefined;
 let nowFn: () => number = () => Date.now();
+type CliSpawner = (executable: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+let spawnCli: CliSpawner = spawn;
 
 export function _configureAgyDispatchForTests(opts?: {
   now?: () => number;
   resetQuota?: boolean;
   resetOptions?: boolean;
+  spawnCli?: CliSpawner;
 }): void {
+  if (opts && "spawnCli" in opts) spawnCli = opts.spawnCli ?? spawn;
   if (opts?.now) nowFn = opts.now;
   else if (opts && "now" in opts) nowFn = () => Date.now();
   if (opts?.resetQuota) {
@@ -214,7 +218,7 @@ function readQuotaOnce(options: DispatchOptions): Promise<QuotaReading> {
 
     let proc: ChildProcess;
     try {
-      proc = spawn(options.exe, ["usage", "--json"], {
+      proc = spawnCli(options.exe, ["usage", "--json"], {
         env: childEnv(),
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
@@ -616,8 +620,8 @@ function resolveDocxInputPosix(rawPath: string): string | undefined {
   const trimmed = rawPath.trim();
   if (!trimmed) return undefined;
   const mounted = toPosixMountPath(trimmed);
-  if (mounted) return mounted;
-  return isAbsolute(trimmed) ? trimmed : undefined;
+  if (mounted) return scopedPath(mounted);
+  return isAbsolute(trimmed) ? scopedPath(trimmed) : undefined;
 }
 
 function runPandocToPlain(
@@ -631,7 +635,7 @@ function runPandocToPlain(
     const outArg = isWindowsExe ? (toWindowsPath(outPosix) ?? outPosix) : outPosix;
     let proc: ChildProcess;
     try {
-      proc = spawn(pandocExe, [inArg, "-t", "plain", "-o", outArg], {
+      proc = spawnCli(pandocExe, [inArg, "-t", "plain", "-o", outArg], {
         env: childEnv(),
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
@@ -912,7 +916,7 @@ async function dispatchToAgy(args: Record<string, unknown>): Promise<AgyToolResu
 
   let proc: ChildProcess;
   try {
-    proc = spawn(opts.exe, spawnArgs, {
+    proc = spawnCli(opts.exe, spawnArgs, {
       cwd: cwdPosix,
       env: childEnv(),
       windowsHide: true,

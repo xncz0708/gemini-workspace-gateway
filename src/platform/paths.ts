@@ -63,8 +63,9 @@ export function toolsRestricted(): boolean {
 
 function guardWindowsPath(p: string): void {
   if (!isWindows) return;
-  // Scoped deployments accept local drive paths only. No device namespace,
-  // alternate streams, UNC shares or Win32 basename aliases.
+  // Permit the extended-length spelling only for ordinary drive paths.
+  // Validate without changing the spelling passed to filesystem APIs.
+  p = p.replace(/^\\\\\?\\(?=[a-z]:[\\/])/i, "");
   if (!/^[a-z]:[\\/]/i.test(p) || p.slice(2).includes(":")
     || p.slice(3).split(/[\\/]/).some((part) => /[ .]$/.test(part)
       || /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part))) {
@@ -84,6 +85,7 @@ export function configuredRoots(): string[] | undefined {
     if (!isAbsolute(root) || !statSync(root).isDirectory()) {
       throw new Error("GEMINI_WORKSPACE_ALLOWED_ROOTS entries must be absolute existing directories");
     }
+    guardWindowsPath(realpathSync.native(root));
   }
   return roots;
 }
@@ -98,6 +100,7 @@ export function scopedPath(input: string, base?: string): string {
   const lexical = resolve(base ?? "", expanded);
   guardWindowsPath(lexical);
   const canonical = canonicalisePath(lexical);
+  guardWindowsPath(canonical);
   const withinReal = roots.some((root) => contained(canonical, realpathSync.native(root)));
   const escape = !toolsRestricted() && process.env.GEMINI_WORKSPACE_ALLOW_SYMLINK_ESCAPE === "1"
     && roots.some((root) => contained(lexical, resolve(root)));

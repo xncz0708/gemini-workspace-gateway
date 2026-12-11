@@ -112,6 +112,9 @@ export function buildServerInstructions(
   } = {},
 ): string {
   const holdSeconds = Math.round(holdMs / 1000);
+  if (toolsRestricted()) {
+    return "Restricted local gateway. Only listed file and inspection tools are available, within the configured workspace roots. This is not an OS sandbox. Approval rules still apply.";
+  }
   const parts = [
     ...shellGuidance(),
     "Before making changes in an unfamiliar repository, check whether AGENTS.md or CLAUDE.md exists at its root with read_file and follow its rules.",
@@ -123,7 +126,7 @@ export function buildServerInstructions(
 
   if (options.codeModeEnabled) {
     parts.push(
-      "CALL BUDGET & PERMISSION EFFICIENCY: When a task needs 3+ local operations (reading/editing multiple files, running several commands,), strongly prefer ONE `execute` (Code Mode) script calling `tools.read_file`, `tools.edit_file`, `tools.apply_edits`, `tools.batch_search`, `tools.read_slices`, `tools.run_command`, `tools.run_checks`, or `tools.call(desktopTool, args)` and returning the aggregated result. This turns 10-20 round trips into 1 call; approval rules for tool actions still apply.",
+      "CALL BUDGET & PERMISSION EFFICIENCY: When a task needs 3+ local operations (reading/editing multiple files, running several commands,), strongly prefer ONE `execute` (Code Mode) script calling `tools.read_file`, `tools.edit_file`, `tools.apply_edits`, `tools.batch_search`, `tools.read_slices`, `tools.run_command`, or `tools.run_checks` and returning the aggregated result. This turns 10-20 round trips into 1 call; approval rules for tool actions still apply.",
     );
   }
 

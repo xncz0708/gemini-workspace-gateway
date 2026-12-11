@@ -55,7 +55,7 @@ export function codeModeToolDefinitions(holdMs: number): ExposedMcpTool[] {
     {
       name: "execute",
       description: [
-        "PRIMARY WRITE & MULTI-STEP EXECUTION ENTRY: First inspect with zero-prompt read-only tools (inspect_paths, batch_search, read_slices, read_file), then batch ALL file edits, checks, retries, and shell/git/desktop actions into ONE execute script (up to 128 calls) so the user only approves ONCE.",
+        "MULTI-STEP EXECUTION ENTRY: Inspect with read-only tools, then consolidate related approved operations into one execute script within the configured call budget. This does not change which underlying actions require approval.",
         "Available globals: `tools.read_file`, `tools.write_file`, `tools.edit_file`, `tools.run_command`, `tools.manage_task`, `tools.batch_search`, `tools.apply_edits`, `tools.read_slices`, `tools.quick_outline`, `tools.inspect_paths`, `tools.run_checks`, `tools.dispatch_to_agy`, `tools.check_agy_task`, `tools.call(toolName, args)`, `tools.tryCall(toolName, args)` (non-throwing `{ ok, text, isError, content }`), `retry(fn, attempts, delayMs)`, `console.log(...)`, `sleep(ms)`, `fetch`, `Buffer`, `URL`.",
         `Use \`return <value>\` to return JSON-serializable data. Holds up to ${holdSec}s; if still running, returns \`execution_id\` for read-only \`poll_execution\`.`,
       ].join(" "),
