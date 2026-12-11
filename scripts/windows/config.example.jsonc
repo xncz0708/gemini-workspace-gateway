@@ -1,0 +1,10 @@
+{
+  "configVersion": 1,
+  "server": {"host":"127.0.0.1","port":7676,"publicBaseUrl":"http://127.0.0.1:7676","allowedHosts":[],"trustProxy":false},
+  "storage": {"stateDir":"~/.gemini-workspace/state"},
+  "codeMode": {"enabled":false},
+  "skills": {"enabled":false,"paths":[]},
+  "ui": {"enabled":false},
+  "activity": {"enabled":false},
+  "logging": {"level":"warn","format":"json","requests":false,"toolCalls":false,"shellCommands":false}
+}
