@@ -132,6 +132,10 @@ export const AGY_BUILTIN_DECLARATIONS: readonly AgyFunctionDeclaration[] = [
     parameters: {
       type: "OBJECT",
       properties: {
+        cwd: {
+          type: "STRING",
+          description: "Optional absolute working directory (defaults to the configured workspace). This is not a shell sandbox.",
+        },
         CommandLine: {
           type: "STRING",
           description: "The exact command line string to execute.",

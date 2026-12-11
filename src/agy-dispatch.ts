@@ -23,7 +23,7 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { isWindows } from "./platform/paths.js";
+import { isWindows, scopedPath, toolsRestricted } from "./platform/paths.js";
 import { findWindowsExe, resolveNativeAgy } from "./platform/spawn-utils.js";
 import { terminateWindowsChild } from "./platform/process-tree.js";
 import { randomBytes } from "node:crypto";
@@ -472,6 +472,7 @@ export function isAgyDispatchTool(name: string): boolean {
 }
 
 export function agyDispatchToolDefinitions(): ExposedMcpTool[] {
+  if (toolsRestricted()) return [];
   return [
     {
       name: "dispatch_to_agy",
@@ -555,6 +556,7 @@ export function agyDispatchToolDefinitions(): ExposedMcpTool[] {
 }
 
 export function buildAgyDispatchInstructions(): string {
+  if (toolsRestricted()) return "";
   return [
     "ANTIGRAVITY DISPATCH (background): `dispatch_to_agy` hands a task to the official agy CLI and returns a job_id within ~1.5s; call `check_agy_task` right after (default `wait_s=25` long-polls automatically, no manual sleep needed).",
     "COST: these jobs spend the Antigravity quota — its own weekly and 5-hour buckets as printed by `agy usage`. That is a different pool from this Gemini conversation's quota; do not assume one reflects the other.",
@@ -663,7 +665,8 @@ function runPandocToPlain(
     proc.stderr?.on("data", (chunk: Buffer) => {
       if (stderr.length < 16 * 1024) stderr += chunk.toString("utf8");
     });
-    proc.on("error", (err) => finish(err));
+    proc.on("error", (err: NodeJS.ErrnoException) => finish(err.code === "ENOENT"
+      ? new Error("pandoc is not installed or not on PATH. Install it or send a plain-text attachment.") : err));
     proc.on("close", (code) => {
       if (code !== 0) {
         finish(new Error(`pandoc exited with code ${code ?? "null"}: ${stderr.trim() || "conversion failed"}`));
@@ -837,7 +840,7 @@ async function dispatchToAgy(args: Record<string, unknown>): Promise<AgyToolResu
   const requestedCwd = typeof args.cwd === "string" ? args.cwd.trim() : "";
   const selectedCwd = requestedCwd ? toPosixMountPath(requestedCwd) : undefined;
   if (isWindows && requestedCwd && !selectedCwd) return errorResult("dispatch_to_agy: cwd must be an absolute native Windows path");
-  const cwdPosix = selectedCwd ?? opts.tmpDirPosix;
+  const cwdPosix = selectedCwd ? scopedPath(selectedCwd) : opts.tmpDirPosix;
   const cwdWindows = toWindowsPath(cwdPosix) ?? opts.tmpDirWindows;
   const jobId = newJobId();
   const startedAt = Date.now();
@@ -1083,6 +1086,7 @@ export async function callAgyDispatchTool(
   name: string,
   args: Record<string, unknown> | undefined,
 ): Promise<AgyToolResult> {
+  if (toolsRestricted()) return errorResult("Antigravity dispatch is disabled by the restricted deployment policy");
   const safeArgs = args ?? {};
   try {
     if (name === "dispatch_to_agy") return await dispatchToAgy(safeArgs);

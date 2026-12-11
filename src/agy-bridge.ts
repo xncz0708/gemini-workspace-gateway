@@ -28,6 +28,7 @@ import type { AgyBridgeConfig } from "./config.js";
 import { commandPreview, logEvent, type LoggingConfig } from "./logger.js";
 import { cleanGeminiToolSchema } from "./schema-clean.js";
 import { shellGuidance } from "./platform/shell.js";
+import { configuredRoots, scopedPath, toolsRestricted } from "./platform/paths.js";
 
 export type { AgyFunctionDeclaration };
 
@@ -154,6 +155,7 @@ export class AgyBridge {
   ) {}
 
   async start(): Promise<void> {
+    if (configuredRoots()) scopedPath(this.config.workspace);
     mkdirSync(this.config.agyHome, { recursive: true, mode: 0o700 });
     mkdirSync(this.config.workspace, { recursive: true });
 
@@ -183,7 +185,7 @@ export class AgyBridge {
   async listTools(): Promise<ExposedMcpTool[]> {
     const allowed = new Set(this.config.exposedTools);
     return AGY_BUILTIN_DECLARATIONS
-      .filter((d) => allowed.has(d.name) && d.name !== "ask_question")
+      .filter((d) => allowed.has(d.name) && this.isToolExposed(d.name))
       .map((d) => ({
         name: d.name,
         description: d.description ?? "",
@@ -192,6 +194,7 @@ export class AgyBridge {
   }
 
   isToolExposed(name: string): boolean {
+    if (toolsRestricted() && (name === "run_command" || name === "manage_task")) return false;
     return name !== "ask_question" && this.config.exposedTools.includes(name);
   }
 
@@ -227,7 +230,7 @@ export class AgyBridge {
       };
     }
 
-    const args = rawArgs ?? {};
+    const args = { ...rawArgs };
     const targetEntry = this.resolveTargetSession(mcpSessionId, name, args);
     targetEntry.lastUsedAt = Date.now();
     const callStart = Date.now();
@@ -240,6 +243,7 @@ export class AgyBridge {
 
       try {
         validateAgyToolArgs(name, args);
+        if (typeof args.Path === "string") args.Path = scopedPath(args.Path);
 
         if (name === "read_file") {
           targetEntry.nextStepIndex();

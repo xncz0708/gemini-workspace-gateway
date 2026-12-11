@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { StringDecoder } from "node:string_decoder";
-import { isWindows } from "./platform/paths.js";
+import { isWindows, scopedPath, toolsRestricted } from "./platform/paths.js";
 import { commandEnv, windowsShellInvocation } from "./platform/shell.js";
 import { terminateWindowsChild } from "./platform/process-tree.js";
 import { spawnHidden } from "./platform/spawn-utils.js";
@@ -356,6 +356,9 @@ export async function executeRunCommand(
   args: Record<string, unknown>,
   holdMs: number,
 ): Promise<{ text: string; isError?: boolean }> {
+  if (toolsRestricted()) throw new AgyToolExecutionError("Shell execution is disabled by the Windows deployment policy");
+  const requestedCwd = typeof args.cwd === "string" ? args.cwd : ctx.workspace;
+  const cwd = scopedPath(requestedCwd);
   const commandLine = String(args.CommandLine ?? "");
   if (commandLine === "") {
     throw new AgyToolExecutionError("run_command: CommandLine is required");
@@ -395,23 +398,23 @@ export async function executeRunCommand(
 
   const createdLocal = formatAgyTimestamp();
   const startUtc = formatAgyUtcTimestamp();
-  const env = commandEnv(buildCommandEnv(ctx.workspace), ctx.workspace);
+  const env = commandEnv(buildCommandEnv(cwd), cwd);
   const pyBin = detectPythonPtyBin();
 
   let proc: ChildProcess;
   if (isWindows) {
     const shell = windowsShellInvocation(commandLine);
-    proc = spawnHidden(shell.executable, shell.args, { cwd: ctx.workspace, env, stdio: "pipe" });
+    proc = spawnHidden(shell.executable, shell.args, { cwd, env, stdio: "pipe" });
   } else if (pyBin) {
     proc = spawn(pyBin, ["-c", PYTHON_PTY_SHIM, commandLine], {
-      cwd: ctx.workspace,
+      cwd,
       env,
       stdio: ["pipe", "pipe", "pipe", "pipe"],
     });
   } else {
     const shell = existsSync("/bin/zsh") ? "/bin/zsh" : process.env.SHELL || "/bin/sh";
     proc = spawn(shell, ["-c", commandLine], {
-      cwd: ctx.workspace,
+      cwd,
       env,
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],

@@ -1,5 +1,5 @@
 import { promises as fs, type Dirent } from "node:fs";
-import os from "node:os";
+import { expandTilde, scopedPath } from "../../platform/paths.js";
 import path from "node:path";
 
 export const DEFAULT_IGNORE_DIRS = new Set([
@@ -30,17 +30,14 @@ export const DEFAULT_IGNORE_DIRS = new Set([
 ]);
 
 export function expandHome(inputPath: string): string {
-  if (inputPath === "~") return os.homedir();
-  if (inputPath.startsWith("~/") || inputPath.startsWith("~\\")) {
-    return path.join(os.homedir(), inputPath.slice(2));
-  }
-  return inputPath;
+  return expandTilde(inputPath);
 }
 
 export function resolvePath(inputPath: string, baseDir?: string): string {
   const expanded = expandHome(inputPath.trim());
   const root = baseDir ? path.resolve(expandHome(baseDir)) : process.cwd();
-  return path.resolve(root, expanded);
+  const scoped = scopedPath(expanded, root);
+  return path.resolve(root, scoped);
 }
 
 export function toPosixPath(p: string): string {

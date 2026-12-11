@@ -12,6 +12,7 @@ import { runInspectPaths, type InspectPathsInput } from "./agy-fast/tools/inspec
 import { runChecks, type RunChecksInput } from "./agy-fast/tools/run-checks.js";
 import { MCP_CALL_BUDGET_SEC } from "./agy-fast/utils/exec-utils.js";
 import { cleanGeminiToolSchema } from "./schema-clean.js";
+import { scopedPath, toolsRestricted } from "./platform/paths.js";
 
 interface FastToolDefinition {
   name: string;
@@ -207,7 +208,11 @@ const RUNNERS: Record<string, (args: Record<string, unknown>) => Promise<FastRes
 };
 
 export function fastToolDefinitions(): FastToolDefinition[] {
-  return DEFINITIONS.map((d) => ({ ...d, inputSchema: cleanGeminiToolSchema(d.inputSchema) }));
+  return DEFINITIONS.filter((d) => fastToolAllowed(d.name)).map((d) => ({ ...d, inputSchema: cleanGeminiToolSchema(d.inputSchema) }));
+}
+
+function fastToolAllowed(name: string): boolean {
+  return !toolsRestricted() || (name !== "batch_search" && name !== "run_checks");
 }
 
 export function isFastTool(name: string): boolean {
@@ -222,15 +227,21 @@ export async function callFastTool(
   const run = RUNNERS[name];
   if (!run) return errorResult(`Unknown tool: ${name}`);
 
+  if (!fastToolAllowed(name)) return errorResult(`Tool disabled by the restricted deployment policy: ${name}`);
+  if (toolsRestricted() && name === "apply_edits" && args.verify !== undefined) {
+    return errorResult("apply_edits.verify is disabled by the restricted deployment policy");
+  }
   const cwd = typeof args.cwd === "string" ? args.cwd.trim() : "";
   if (!cwd || !(path.isAbsolute(cwd) || cwd === "~" || cwd.startsWith("~/"))) {
     return errorResult(`Error: 'cwd' must be an absolute workspace path (received ${JSON.stringify(args.cwd ?? null)}).`);
   }
 
-  const res = await run({ ...args, cwd });
-  return res.isError
-    ? { content: [{ type: "text", text: res.text }], isError: true }
-    : { content: [{ type: "text", text: res.text }] };
+  try {
+    const res = await run({ ...args, cwd: scopedPath(cwd) });
+    return res.isError ? errorResult(res.text) : { content: [{ type: "text", text: res.text }] };
+  } catch (error) {
+    return errorResult(error instanceof Error ? error.message : String(error));
+  }
 }
 
 function errorResult(text: string): BridgeToolCallResult {
