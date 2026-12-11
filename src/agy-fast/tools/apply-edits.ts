@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import { preserveFileModeSafe } from "../../platform/paths.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
@@ -1402,7 +1403,7 @@ async function writePlannedFiles(plans: PlannedWrite[]): Promise<void> {
       try {
         await fs.writeFile(tmpPath, plan.newContent, "utf8");
         if (plan.originalMode !== null && process.platform !== "win32") {
-          await fs.chmod(tmpPath, plan.originalMode);
+          await preserveFileModeSafe(tmpPath, plan.originalMode);
         }
       } catch (tmpErr) {
         try {
@@ -1438,7 +1439,7 @@ async function writePlannedFiles(plans: PlannedWrite[]): Promise<void> {
         await fs.writeFile(target, plan.newContent, "utf8");
         if (plan.originalMode !== null && process.platform !== "win32") {
           try {
-            await fs.chmod(target, plan.originalMode);
+            await preserveFileModeSafe(target, plan.originalMode);
           } catch {
             // ignore chmod failure on unsupported filesystems
           }
@@ -1459,7 +1460,7 @@ async function writePlannedFiles(plans: PlannedWrite[]): Promise<void> {
         } else if (item.existed && item.originalBuffer !== null) {
           await fs.writeFile(target, item.originalBuffer);
           if (item.originalMode !== null && process.platform !== "win32") {
-            await fs.chmod(target, item.originalMode);
+            await preserveFileModeSafe(target, item.originalMode);
           }
         } else if (!item.existed) {
           await fs.unlink(target).catch((unlinkErr: NodeJS.ErrnoException) => {

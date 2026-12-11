@@ -2,6 +2,11 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { StringDecoder } from "node:string_decoder";
+import { isWindows } from "./platform/paths.js";
+import { commandEnv, windowsShellInvocation } from "./platform/shell.js";
+import { terminateWindowsChild } from "./platform/process-tree.js";
+import { spawnHidden } from "./platform/spawn-utils.js";
 import {
   AgyToolExecutionError,
   formatAgyTimestamp,
@@ -121,7 +126,7 @@ let cachedPythonBin: string | null | undefined;
 
 function detectPythonPtyBin(): string | null {
   if (cachedPythonBin !== undefined) return cachedPythonBin;
-  if (process.platform === "win32") {
+  if (isWindows) {
     cachedPythonBin = null;
     return null;
   }
@@ -224,7 +229,7 @@ function formatGoStyleDurationSeconds(ms: number): string {
 }
 
 function collectDescendantPids(rootPid: number): number[] {
-  if (process.platform === "win32") return [];
+  if (isWindows) return [];
   const found: number[] = [];
   const queue = [rootPid];
   const seen = new Set<number>([rootPid]);
@@ -253,8 +258,9 @@ function collectDescendantPids(rootPid: number): number[] {
 }
 
 function killProcessTreeHard(shellPid: number | undefined, wrapperProc: ChildProcess): void {
+  if (isWindows) return terminateWindowsChild(wrapperProc);
   const targetPid = shellPid ?? wrapperProc.pid;
-  if (targetPid && process.platform !== "win32") {
+  if (targetPid) {
     const descendants = collectDescendantPids(targetPid);
     try {
       process.kill(-targetPid, "SIGKILL");
@@ -389,28 +395,25 @@ export async function executeRunCommand(
 
   const createdLocal = formatAgyTimestamp();
   const startUtc = formatAgyUtcTimestamp();
-  const env = buildCommandEnv(ctx.workspace);
+  const env = commandEnv(buildCommandEnv(ctx.workspace), ctx.workspace);
   const pyBin = detectPythonPtyBin();
 
   let proc: ChildProcess;
-  if (pyBin) {
+  if (isWindows) {
+    const shell = windowsShellInvocation(commandLine);
+    proc = spawnHidden(shell.executable, shell.args, { cwd: ctx.workspace, env, stdio: "pipe" });
+  } else if (pyBin) {
     proc = spawn(pyBin, ["-c", PYTHON_PTY_SHIM, commandLine], {
       cwd: ctx.workspace,
       env,
       stdio: ["pipe", "pipe", "pipe", "pipe"],
     });
   } else {
-    const shell =
-      process.platform === "win32"
-        ? process.env.COMSPEC || "cmd.exe"
-        : existsSync("/bin/zsh")
-          ? "/bin/zsh"
-          : process.env.SHELL || "/bin/sh";
-    const shellArgs = process.platform === "win32" ? ["/d", "/s", "/c", commandLine] : ["-c", commandLine];
-    proc = spawn(shell, shellArgs, {
+    const shell = existsSync("/bin/zsh") ? "/bin/zsh" : process.env.SHELL || "/bin/sh";
+    proc = spawn(shell, ["-c", commandLine], {
       cwd: ctx.workspace,
       env,
-      detached: process.platform !== "win32",
+      detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
   }
@@ -439,8 +442,8 @@ export async function executeRunCommand(
     waiters: new Set(),
   };
 
-  const onChunk = (chunk: Buffer) => {
-    const cleaned = stripAnsiAndDecode(chunk);
+  const onChunk = (chunk: string) => {
+    const cleaned = chunk.replace(ANSI_ESCAPE_RE, "");
     if (cleaned.length === 0) return;
     const cleanBuf = Buffer.from(cleaned, "utf8");
     record.cleanChunks.push(cleanBuf);
@@ -453,8 +456,15 @@ export async function executeRunCommand(
     }
   };
 
-  proc.stdout?.on("data", onChunk);
-  proc.stderr?.on("data", onChunk);
+  for (const stream of [proc.stdout, proc.stderr]) {
+    if (!stream) continue;
+    const decoder = new StringDecoder("utf8");
+    stream.on("data", (chunk: Buffer) => onChunk(decoder.write(chunk)));
+    stream.on("end", () => onChunk(decoder.end()));
+  }
+  proc.stdin?.on("error", () => { /* a process may close its input while we write */ });
+  let processError: Error | undefined;
+  proc.once("error", (error) => { processError = error; onChunk(`Unable to start shell: ${error.message}\n`); });
 
   if (pyBin && proc.stdio[3]) {
     let ctrlBuf = "";
@@ -494,7 +504,9 @@ export async function executeRunCommand(
         record.status = "DONE";
       }
 
-      if (typeof code === "number") {
+      if (processError) {
+        record.exitCode = 127;
+      } else if (typeof code === "number") {
         record.exitCode = code;
       } else if (signal) {
         record.exitCode = 128;
@@ -549,6 +561,7 @@ export async function executeRunCommand(
     });
     return {
       text: truncateAndPersistOutput(fullFormatted, record.stepOutputPath),
+      ...(processError ? { isError: true } : {}),
     };
   }
 
@@ -749,7 +762,12 @@ export async function executeManageTask(
     if (!record.proc.stdin || record.proc.stdin.destroyed || !record.proc.stdin.writable) {
       throw new AgyToolExecutionError(`cannot send_input task "${record.taskId}": stdin is closed`);
     }
-    record.proc.stdin.write(Buffer.from(input, "utf8"));
+    await new Promise<void>((resolve, reject) => {
+      record.proc.stdin!.write(Buffer.from(input, "utf8"), (error) => {
+        if (error) reject(new AgyToolExecutionError("Cannot send input: stdin closed, or this command needs a real interactive terminal."));
+        else resolve();
+      });
+    });
     record.lastProgressMs = Date.now();
     const completed = formatAgyTimestamp();
     return {

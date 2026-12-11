@@ -23,6 +23,9 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { isWindows } from "./platform/paths.js";
+import { findWindowsExe, resolveNativeAgy } from "./platform/spawn-utils.js";
+import { terminateWindowsChild } from "./platform/process-tree.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -101,6 +104,7 @@ function resolveDefaultTmpPosix(): string {
 }
 
 function resolveAgyExe(env: NodeJS.ProcessEnv): string {
+  if (isWindows) return resolveNativeAgy(env);
   const override = env.GEMINI_WORKSPACE_AGY_EXE?.trim();
   if (override) return override;
   const winProfile = env.USERPROFILE?.trim();
@@ -117,7 +121,7 @@ function resolveAgyExe(env: NodeJS.ProcessEnv): string {
 function resolvePandocExe(env: NodeJS.ProcessEnv): string {
   const override = env.GEMINI_WORKSPACE_AGY_PANDOC?.trim();
   if (override) return override;
-  return DEFAULT_PANDOC_EXE;
+  return isWindows ? findWindowsExe("pandoc", env) ?? "pandoc.exe" : DEFAULT_PANDOC_EXE;
 }
 
 function resolveOptions(): DispatchOptions {
@@ -149,6 +153,7 @@ function toWindowsPath(path: string): string | undefined {
 }
 
 function toPosixMountPath(path: string): string | undefined {
+  if (isWindows) return /^[a-z]:[\\/]/i.test(path) ? path : undefined;
   if (/^\/mnt\/[a-z]\//i.test(path)) return path;
   const drive = /^([A-Za-z]):[\\/](.*)$/.exec(path);
   if (drive) return `/mnt/${(drive[1] ?? "d").toLowerCase()}/${(drive[2] ?? "").replace(/\\/g, "/")}`;
@@ -222,7 +227,8 @@ function readQuotaOnce(options: DispatchOptions): Promise<QuotaReading> {
     let out = "";
     const timer = setTimeout(() => {
       try {
-        proc.kill("SIGKILL");
+        if (isWindows) terminateWindowsChild(proc);
+        else proc.kill("SIGKILL");
       } catch {
         /* already gone */
       }
@@ -618,7 +624,7 @@ function runPandocToPlain(
   outPosix: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const isWindowsExe = /\.exe$/i.test(pandocExe);
+    const isWindowsExe = isWindows || /\.exe$/i.test(pandocExe);
     const inArg = isWindowsExe ? (toWindowsPath(inPosix) ?? inPosix) : inPosix;
     const outArg = isWindowsExe ? (toWindowsPath(outPosix) ?? outPosix) : outPosix;
     let proc: ChildProcess;
@@ -645,7 +651,8 @@ function runPandocToPlain(
 
     const timer = setTimeout(() => {
       try {
-        proc.kill("SIGKILL");
+        if (isWindows) terminateWindowsChild(proc);
+        else proc.kill("SIGKILL");
       } catch {
         /* ignore */
       }
@@ -821,13 +828,16 @@ async function dispatchToAgy(args: Record<string, unknown>): Promise<AgyToolResu
   if (isExplicitPath(opts.exe) && !existsSync(opts.exe)) {
     return errorResult(
       `dispatch_to_agy: agy executable not found at ${opts.exe}. `
-      + "Set GEMINI_WORKSPACE_AGY_EXE to the agy / agy.exe path (as seen from WSL).",
+      + "Set GEMINI_WORKSPACE_AGY_BIN to the native agy executable path.",
     );
   }
 
   ensureTmpDir(opts);
 
-  const cwdPosix = (typeof args.cwd === "string" ? toPosixMountPath(args.cwd.trim()) : undefined) ?? opts.tmpDirPosix;
+  const requestedCwd = typeof args.cwd === "string" ? args.cwd.trim() : "";
+  const selectedCwd = requestedCwd ? toPosixMountPath(requestedCwd) : undefined;
+  if (isWindows && requestedCwd && !selectedCwd) return errorResult("dispatch_to_agy: cwd must be an absolute native Windows path");
+  const cwdPosix = selectedCwd ?? opts.tmpDirPosix;
   const cwdWindows = toWindowsPath(cwdPosix) ?? opts.tmpDirWindows;
   const jobId = newJobId();
   const startedAt = Date.now();
@@ -932,7 +942,8 @@ async function dispatchToAgy(args: Record<string, unknown>): Promise<AgyToolResu
     }
     setTimeout(() => {
       try {
-        proc.kill("SIGKILL");
+        if (isWindows) terminateWindowsChild(proc);
+        else proc.kill("SIGKILL");
       } catch {
         /* ignore */
       }

@@ -5,6 +5,8 @@ import type { LoggingConfig } from "./logger.js";
 import type { OAuthConfig } from "./oauth-provider.js";
 import { expandHomePath } from "./path-utils.js";
 import { canonicalScopes } from "./oauth-provider.js";
+import { isWindows } from "./platform/paths.js";
+import { resolveNativeAgy } from "./platform/spawn-utils.js";
 import { loadGeminiWorkspaceFiles } from "./user-config.js";
 
 export interface AgyBridgeConfig {
@@ -44,6 +46,7 @@ export interface ServerConfig {
 }
 
 export function resolveDefaultAgyBin(env: NodeJS.ProcessEnv = process.env): string {
+  if (isWindows) return resolveNativeAgy(env);
   if (env.GEMINI_WORKSPACE_AGY_BIN?.trim()) {
     return resolve(expandHomePath(env.GEMINI_WORKSPACE_AGY_BIN));
   }

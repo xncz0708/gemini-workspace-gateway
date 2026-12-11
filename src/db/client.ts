@@ -1,4 +1,5 @@
 import { chmodSync, mkdirSync } from "node:fs";
+import { isWindows } from "../platform/paths.js";
 import { join } from "node:path";
 import { migrateDatabase } from "./migrations.js";
 import { openSqlite, type SqliteDatabase } from "./sqlite.js";
@@ -19,10 +20,10 @@ const WAL_CHECKPOINT_INTERVAL_MS = 30 * 60_000;
 
 export function openDatabase(stateDir: string): DatabaseHandle {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  chmodSync(stateDir, 0o700);
+  if (!isWindows) chmodSync(stateDir, 0o700);
   const path = databasePath(stateDir);
   const sqlite = openSqlite(path);
-  chmodSync(path, 0o600);
+  if (!isWindows) chmodSync(path, 0o600);
   sqlite.exec(`
     pragma journal_mode = WAL;
     pragma synchronous = NORMAL;

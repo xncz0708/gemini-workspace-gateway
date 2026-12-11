@@ -24,6 +24,9 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { parse as parseJsonc } from "jsonc-parser";
 import { spawn } from "node:child_process";
+import { isWindows } from "./platform/paths.js";
+import { resolveStdioInvocation } from "./platform/spawn-utils.js";
+import { terminateWindowsPid } from "./platform/process-tree.js";
 import { existsSync, readFileSync } from "node:fs";
 
 /** A tool as published to the gateway's MCP clients. */
@@ -149,7 +152,9 @@ function buildChildEnv(extra: Record<string, string> | undefined): Record<string
   const base: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
-    if (PROXY_KEYS.includes(key)) continue;
+    if (PROXY_KEYS.some((name) => name.toLowerCase() === key.toLowerCase())) continue;
+    if (isWindows && key.toLowerCase() === "wslenv") continue;
+    if (key.toUpperCase() === "GEMINI_WORKSPACE_OAUTH_OWNER_TOKEN") continue;
     base[key] = value;
   }
   // Keep loopback explicitly exempt so any tool that does consult a proxy
@@ -162,10 +167,13 @@ function buildChildEnv(extra: Record<string, string> | undefined): Record<string
   if (base.GEMINI_WORKSPACE_BRIDGE_PLUGINS) wslForward.add("GEMINI_WORKSPACE_BRIDGE_PLUGINS");
   if (extra) {
     for (const [key, value] of Object.entries(extra)) {
+      if (PROXY_KEYS.some((name) => name.toLowerCase() === key.toLowerCase())) continue;
+      if (isWindows && key.toLowerCase() === "wslenv") continue;
       base[key] = value;
       wslForward.add(key);
     }
   }
+  if (isWindows) return base;
   const existingWslEnv = (base.WSLENV ?? "").split(":").filter(Boolean);
   const existingNames = new Set(existingWslEnv.map((entry) => entry.split("/")[0]));
   for (const key of wslForward) {
@@ -668,8 +676,7 @@ export class McpBackends {
     if (def.transport === "stdio") {
       if (!def.command) throw new Error(`stdio backend "${def.id}" has no command`);
       return new StdioClientTransport({
-        command: def.command,
-        args: def.args ?? [],
+        ...resolveStdioInvocation(def.command, def.args ?? []),
         cwd: def.cwd,
         env: buildChildEnv(def.env),
         stderr: "pipe",
@@ -738,7 +745,10 @@ export class McpBackends {
     if (!client && !transport) return;
 
     log(`recycling backend "${rt.def.id}" (${reason})`);
-    // Graceful first: closing the client ends the child's stdin, which MCP
+    // On Windows take the tree down before the PID can disappear independently.
+    const pid = transport instanceof StdioClientTransport ? transport.pid : null;
+    if (isWindows && pid) terminateWindowsPid(pid);
+    // Graceful first elsewhere: closing the client ends the child's stdin, which MCP
     // servers treat as a normal shutdown and exit on their own.
     try {
       await withTimeout(client?.close() ?? Promise.resolve(), 5_000, `close(${rt.def.id})`);

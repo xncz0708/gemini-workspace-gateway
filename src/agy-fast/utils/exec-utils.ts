@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { terminateWindowsPid } from "../../platform/process-tree.js";
 import os from "node:os";
 import path from "node:path";
 
@@ -175,24 +176,8 @@ export const MCP_CALL_BUDGET_SEC = 45;
 function killChildTree(pid: number | undefined, detached: boolean): NodeJS.Timeout | null {
   if (!pid) return null;
   if (process.platform === "win32") {
-    const fallbackKill = (): void => {
-      try {
-        process.kill(pid, "SIGTERM");
-      } catch {
-        // Already exited
-      }
-    };
-    try {
-      const { bin: taskkillBin, cwd } = getWindowsSystem32Binary("taskkill.exe");
-      const killer = spawn(taskkillBin, ["/PID", String(pid), "/T", "/F"], {
-        cwd,
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      killer.on("error", fallbackKill);
-      killer.unref();
-    } catch {
-      fallbackKill();
+    if (!terminateWindowsPid(pid)) {
+      try { process.kill(pid, "SIGTERM"); } catch { /* already exited */ }
     }
     return null;
   }

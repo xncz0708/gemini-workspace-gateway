@@ -136,7 +136,7 @@ async function runDoctor(): Promise<void> {
 
   if (existsSync(config.agy.bin)) {
     try {
-      const agyVersion = execFileSync(config.agy.bin, ["--version"], { encoding: "utf8" }).trim();
+      const agyVersion = execFileSync(config.agy.bin, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 5000 }).trim();
       console.log(`agy binary:      ${config.agy.bin} (v${agyVersion}; native engine active)`);
     } catch {
       console.log(`agy binary:      ${config.agy.bin} (native engine active)`);

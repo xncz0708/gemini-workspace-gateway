@@ -27,6 +27,7 @@ import {
 import type { AgyBridgeConfig } from "./config.js";
 import { commandPreview, logEvent, type LoggingConfig } from "./logger.js";
 import { cleanGeminiToolSchema } from "./schema-clean.js";
+import { shellGuidance } from "./platform/shell.js";
 
 export type { AgyFunctionDeclaration };
 
@@ -111,8 +112,7 @@ export function buildServerInstructions(
 ): string {
   const holdSeconds = Math.round(holdMs / 1000);
   const parts = [
-    "These tools run in WSL2 Ubuntu (bash) on the owner's Windows machine (Windows drives are mounted at /mnt/c, /mnt/d, etc.), matching Antigravity (agy) tool semantics.",
-    "Always pass absolute POSIX paths (e.g. /mnt/d/...) to read_file, write_file, edit_file, and batch tools; dispatch_to_agy accepts either Windows (D:\\...) or /mnt/d/... paths.",
+    ...shellGuidance(),
     "Before making changes in an unfamiliar repository, check whether AGENTS.md or CLAUDE.md exists at its root with read_file and follow its rules.",
     `Non-daemon run_command calls automatically wait on the server for up to ${holdSeconds} seconds so most commands finish in one call.`,
     `If run_command exceeds ${holdSeconds} seconds and returns a background task id, call manage_task with Action "status" and that TaskId: the server holds each status check up to ${holdSeconds} seconds until the task finishes. Repeat until completion when your task depends on the output.`,
@@ -122,7 +122,7 @@ export function buildServerInstructions(
 
   if (options.codeModeEnabled) {
     parts.push(
-      "CALL BUDGET & PERMISSION EFFICIENCY: When a task needs 3+ local operations (reading/editing multiple files, running several commands, or chaining desktop actions), strongly prefer ONE `execute` (Code Mode) script calling `tools.read_file`, `tools.edit_file`, `tools.apply_edits`, `tools.batch_search`, `tools.read_slices`, `tools.run_command`, `tools.run_checks`, or `tools.call(desktopTool, args)` and returning the aggregated result. This turns 10-20 round trips into 1 call and avoids repeated user approval prompts.",
+      "CALL BUDGET & PERMISSION EFFICIENCY: When a task needs 3+ local operations (reading/editing multiple files, running several commands,), strongly prefer ONE `execute` (Code Mode) script calling `tools.read_file`, `tools.edit_file`, `tools.apply_edits`, `tools.batch_search`, `tools.read_slices`, `tools.run_command`, `tools.run_checks`, or `tools.call(desktopTool, args)` and returning the aggregated result. This turns 10-20 round trips into 1 call; approval rules for tool actions still apply.",
     );
   }
 
