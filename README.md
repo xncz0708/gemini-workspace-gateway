@@ -19,6 +19,8 @@
 
 > **上游致谢**：本项目基于 [`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space)（MIT）二次开发，内置 [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast)（MIT）高吞吐批量工具，同时支持通过 `mcp_backends.json` 随时聚合任意外部 `stdio` / `http` / `sse` MCP 服务。
 
+> **原生 Windows 端口**：除上述 WSL2 部署方式外，本项目还提供**无需 WSL2 的原生 Windows 适配**（平台适配层、原生终端/后端/技能/`agy` 派发、计划任务与托管服务脚本）。安装与运维文档见 [`scripts/windows/README.md`](./scripts/windows/README.md)，设计与安全审计见 [`docs/native-windows-audit.md`](./docs/native-windows-audit.md)。
+
 ### 核心能力
 
 在上游 **Gemini Workspace** 原有能力（5 个原生 `agy` 工具、6 个 `agy-fast` 批量工具（含纯只读 `inspect_paths`）、45 秒智能长持、多子代理会话隔离、Code Mode 沙盒、本地 Skills 注入、OAuth 2.1 + `/web/` 审计后台与 `stdio` 模式）的基础上，本网关新增并增强了以下六大核心模块：
@@ -130,6 +132,8 @@ bash scripts/sync-runtime.sh
 **A lightweight, single-door MCP gateway for Google Gemini Web on WSL2 + Windows** — unifying native Antigravity-style local coding & batch tools, MCP read-only annotations to cut repetitive approval prompts, high-throughput Code Mode VM orchestration, a built-in extensible Windows desktop GUI bridge, multi-backend MCP aggregation, and async delegation to the official Antigravity CLI (`agy`) behind one OAuth 2.1 `/mcp` endpoint (plus local `stdio` mode).
 
 > **Upstream attribution:** Built on top of [`cunninghamcard-bit/gemini-space`](https://github.com/cunninghamcard-bit/gemini-space) (MIT), integrating batch tools from [`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) (MIT). Compatible with any external `stdio` / `http` / `sse` MCP backend.
+
+> **Native Windows port:** Besides the WSL2 deployment above, this project also ships a **native Windows adapter that runs without WSL2** (platform adapters, native terminal/backend/skills/`agy` dispatch, scheduler and hosted-service scripts). Install and operations docs live in [`scripts/windows/README.md`](./scripts/windows/README.md); the design and security audit is in [`docs/native-windows-audit.md`](./docs/native-windows-audit.md).
 
 ### Key Capabilities
 
