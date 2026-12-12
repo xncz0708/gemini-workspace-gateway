@@ -32,7 +32,7 @@ import { SingleUserOAuthProvider } from "./oauth-provider.js";
 import { shutdownHttpServer } from "./server-shutdown.js";
 import { discoverLocalSkills, formatSkillsForInstructions } from "./skills.js";
 import { filterToolsForExposure, withToolAnnotations } from "./tool-annotations.js";
-import { GEMINI_WORKSPACE_VERSION, SERVER_DISPLAY_NAME } from "./version.js";
+import { GEMINI_WORKSPACE_VERSION, SERVER_DISPLAY_NAME, SERVER_NAME } from "./version.js";
 
 export interface RunningServer {
   app: express.Express;
@@ -275,7 +275,7 @@ export async function createServer(
   app.get("/healthz", (_req, res) => {
     res.json({
       ok: true,
-      name: SERVER_DISPLAY_NAME,
+      name: SERVER_NAME,
       version: GEMINI_WORKSPACE_VERSION,
       activeSessions: bridge.activeSessionCount(),
       skillsCount: discoveredSkills.length,
@@ -326,7 +326,7 @@ export async function createServer(
       });
 
       const mcpServer = new Server(
-        { name: SERVER_DISPLAY_NAME, version: GEMINI_WORKSPACE_VERSION },
+        { name: SERVER_NAME, version: GEMINI_WORKSPACE_VERSION },
         {
           capabilities: { tools: {} },
           instructions,

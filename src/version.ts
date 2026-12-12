@@ -13,19 +13,22 @@ if (!isJsonString(packageJson.version) || !packageJson.version) {
 
 export const GEMINI_WORKSPACE_VERSION = packageJson.version;
 
-// User-facing display name. Machine identifiers (package name, bin names, CLI
+// User-facing names. Machine identifiers (package name, bin names, CLI
 // commands, database file, env prefixes) keep the gemini-workspace names.
-// Windows installs default to "Windows Gateway"; every other platform keeps
-// upstream's "gemini-workspace" so existing deployments are unaffected. A
-// non-empty GEMINI_WORKSPACE_SERVER_NAME (a plain process environment
-// variable, not an .env setting) overrides either default.
-export function resolveServerDisplayName(
-  env: { GEMINI_WORKSPACE_SERVER_NAME?: string } = process.env,
-  windows: boolean = isWindows,
-): string {
+// Windows installs answer "Windows Gateway" for both; every other platform
+// keeps the two names it already had, so existing deployments are unaffected.
+// A non-empty GEMINI_WORKSPACE_SERVER_NAME (a plain process environment
+// variable, not an .env setting) overrides both defaults.
+type NameEnv = { GEMINI_WORKSPACE_SERVER_NAME?: string };
+
+function resolveServerName(env: NameEnv, windows: boolean, fallback: string): string {
   const fromEnv = env.GEMINI_WORKSPACE_SERVER_NAME;
   if (typeof fromEnv === "string" && fromEnv.trim().length > 0) return fromEnv;
-  return windows ? "Windows Gateway" : "gemini-workspace";
+  return windows ? "Windows Gateway" : fallback;
 }
 
-export const SERVER_DISPLAY_NAME = resolveServerDisplayName();
+// Protocol identity: serverInfo.name and /healthz.
+export const SERVER_NAME = resolveServerName(process.env, isWindows, "gemini-workspace");
+
+// Human-readable label: OAuth resource metadata, consent page, dashboard titles.
+export const SERVER_DISPLAY_NAME = resolveServerName(process.env, isWindows, "Gemini Workspace");

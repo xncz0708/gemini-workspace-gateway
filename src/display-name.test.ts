@@ -10,7 +10,7 @@ import { createStdioMcpServer } from "./stdio-server.js";
 import type { ServerConfig } from "./config.js";
 import type { AgyBridge } from "./agy-bridge.js";
 import { isWindows } from "./platform/paths.js";
-import { resolveServerDisplayName, SERVER_DISPLAY_NAME } from "./version.js";
+import { SERVER_DISPLAY_NAME, SERVER_NAME } from "./version.js";
 
 function buildConfig(root: string): ServerConfig {
   return {
@@ -90,19 +90,21 @@ async function httpFixture(t: TestContext): Promise<{ url: string; close(): Prom
   return { url, close: async () => {} };
 }
 
-test("resolveServerDisplayName prefers a non-empty GEMINI_WORKSPACE_SERVER_NAME", () => {
-  assert.equal(resolveServerDisplayName({ GEMINI_WORKSPACE_SERVER_NAME: "Custom Gateway" }, true), "Custom Gateway");
-  assert.equal(resolveServerDisplayName({ GEMINI_WORKSPACE_SERVER_NAME: "Custom Gateway" }, false), "Custom Gateway");
-  assert.equal(resolveServerDisplayName({ GEMINI_WORKSPACE_SERVER_NAME: "   " }, true), "Windows Gateway");
-  assert.equal(resolveServerDisplayName({}, false), "gemini-workspace");
+test("the two names keep their upstream defaults off Windows and share one name on Windows", () => {
+  const override = process.env.GEMINI_WORKSPACE_SERVER_NAME;
+  if (typeof override === "string" && override.trim().length > 0) {
+    assert.equal(SERVER_NAME, override);
+    assert.equal(SERVER_DISPLAY_NAME, override);
+  } else if (isWindows) {
+    assert.equal(SERVER_NAME, "Windows Gateway");
+    assert.equal(SERVER_DISPLAY_NAME, "Windows Gateway");
+  } else {
+    assert.equal(SERVER_NAME, "gemini-workspace");
+    assert.equal(SERVER_DISPLAY_NAME, "Gemini Workspace");
+  }
 });
 
-test("SERVER_DISPLAY_NAME resolves to the platform default without the env override", () => {
-  assert.equal(SERVER_DISPLAY_NAME, resolveServerDisplayName(process.env));
-  assert.equal(SERVER_DISPLAY_NAME, isWindows ? "Windows Gateway" : "gemini-workspace");
-});
-
-test("protected-resource metadata, /healthz, and serverInfo advertise SERVER_DISPLAY_NAME", async (t) => {
+test("protected-resource metadata carries the display name; /healthz and serverInfo carry the server name", async (t) => {
   const { url } = await httpFixture(t);
 
   const metadata = await (await fetch(`${url}/.well-known/oauth-protected-resource/mcp`)).json() as {
@@ -111,10 +113,10 @@ test("protected-resource metadata, /healthz, and serverInfo advertise SERVER_DIS
   assert.equal(metadata.resource_name, SERVER_DISPLAY_NAME);
 
   const health = await (await fetch(`${url}/healthz`)).json() as { name?: string };
-  assert.equal(health.name, SERVER_DISPLAY_NAME);
+  assert.equal(health.name, SERVER_NAME);
 });
 
-test("stdio serverInfo.name is SERVER_DISPLAY_NAME", async () => {
+test("stdio serverInfo.name is SERVER_NAME", async () => {
   const server = createStdioMcpServer({ config: buildConfig("."), bridge: stubBridge() });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -123,7 +125,7 @@ test("stdio serverInfo.name is SERVER_DISPLAY_NAME", async () => {
   await client.connect(clientTransport);
 
   try {
-    assert.equal(client.getServerVersion()?.name, SERVER_DISPLAY_NAME);
+    assert.equal(client.getServerVersion()?.name, SERVER_NAME);
   } finally {
     await client.close();
     await server.close();

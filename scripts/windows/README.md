@@ -21,8 +21,8 @@ keys, and refuses template sentinels, so a template `.env` cannot start.
   start or install on any mismatch, unknown state, extra handler, or missing
   Funnel. Neither script ever changes Tailscale.
 
-The gateway's user-facing display name (consent page, dashboard titles,
-`/healthz`, serverInfo) defaults to **Windows Gateway**. To change it, set the
+The gateway's user-facing names (consent page, dashboard titles, `/healthz`,
+serverInfo) default to **Windows Gateway** on Windows. To change them, set the
 plain process environment variable **GEMINI_WORKSPACE_SERVER_NAME** to a
 non-empty value before starting the gateway; it is deliberately not an `.env`
 key, which the profile preflight would refuse as unrecognised.
