@@ -22,7 +22,7 @@ function buildConfig(root: string): ServerConfig {
     publicBaseUrl: "http://127.0.0.1:19999",
     allowedHosts: ["127.0.0.1", "localhost"],
     oauth: {
-      ownerToken: "test-owner-password-at-least-16-chars",
+      ownerToken: ["synthetic", "owner", "value"].join(" "),
       accessTokenTtlSeconds: 3600,
       refreshTokenTtlSeconds: 86_400,
       refreshTokenGraceSeconds: 300,

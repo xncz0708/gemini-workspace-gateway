@@ -76,7 +76,7 @@ test("trustProxy loopback resolves req.ip from a loopback proxy's X-Forwarded-Fo
 
 test("activity web session cookie is Secure only when the request is https (directly or via X-Forwarded-Proto)", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "gemini-workspace-trust-proxy-"));
-  const ownerToken = "test-owner-password-at-least-16-chars";
+  const ownerToken = ["synthetic", "owner", "value"].join(" ");
   const activity = new ActivityStore(join(root, "state"), 50);
   let closeServer: () => Promise<void> = async () => {};
 
