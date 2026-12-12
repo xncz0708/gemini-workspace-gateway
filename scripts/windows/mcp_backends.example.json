@@ -1,0 +1,4 @@
+{
+  "gateway": {"defaultTimeoutMs": 15000},
+  "backends": []
+}

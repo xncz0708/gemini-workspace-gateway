@@ -1,6 +1,7 @@
 import { lstat, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { scopedPath } from "../../platform/paths.js";
 
 export interface InspectPathsInput {
   cwd: string;
@@ -52,6 +53,7 @@ async function listDirEntries(
     }
     const full = path.join(dirPath, name);
     try {
+      scopedPath(full);
       const st = await lstat(full);
       const kind = st.isDirectory() ? "dir" : st.isSymbolicLink() ? "link" : "file";
       const line = `${indent}- ${name}${kind === "dir" ? "/" : ""} [${kind}, ${st.size}B, ${formatIso(st.mtimeMs)}]`;
@@ -97,6 +99,7 @@ export async function runInspectPaths(input: InspectPathsInput): Promise<{ text:
     const expanded = expandHome(String(raw));
     const resolved = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(cwd, expanded);
     try {
+      scopedPath(resolved);
       const st = await lstat(resolved);
       const kind = st.isDirectory() ? "dir" : st.isSymbolicLink() ? "link" : "file";
       const header = `${raw} => ${kind} | ${st.size}B | mode=${formatMode(st.mode)} | mtime=${formatIso(st.mtimeMs)}`;
@@ -107,7 +110,8 @@ export async function runInspectPaths(input: InspectPathsInput): Promise<{ text:
       }
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
-      const line = code === "ENOENT" ? `${raw} => missing` : `${raw} => error (${code ?? String(err)})`;
+      if (!code) return { text: `Error: ${err instanceof Error ? err.message : String(err)}`, isError: true };
+      const line = code === "ENOENT" ? `${raw} => missing` : `${raw} => error (${code})`;
       lines.push(line);
       budget.remaining -= line.length + 1;
     }

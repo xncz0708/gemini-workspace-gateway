@@ -24,7 +24,11 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { parse as parseJsonc } from "jsonc-parser";
 import { spawn } from "node:child_process";
+import { isWindows } from "./platform/paths.js";
+import { resolveStdioInvocation } from "./platform/spawn-utils.js";
+import { terminateWindowsPid } from "./platform/process-tree.js";
 import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 
 /** A tool as published to the gateway's MCP clients. */
 export interface ExposedBackendTool {
@@ -149,7 +153,9 @@ function buildChildEnv(extra: Record<string, string> | undefined): Record<string
   const base: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
-    if (PROXY_KEYS.includes(key)) continue;
+    if (PROXY_KEYS.some((name) => name.toLowerCase() === key.toLowerCase())) continue;
+    if (isWindows && key.toLowerCase() === "wslenv") continue;
+    if (key.toUpperCase() === "GEMINI_WORKSPACE_OAUTH_OWNER_TOKEN") continue;
     base[key] = value;
   }
   // Keep loopback explicitly exempt so any tool that does consult a proxy
@@ -162,10 +168,13 @@ function buildChildEnv(extra: Record<string, string> | undefined): Record<string
   if (base.GEMINI_WORKSPACE_BRIDGE_PLUGINS) wslForward.add("GEMINI_WORKSPACE_BRIDGE_PLUGINS");
   if (extra) {
     for (const [key, value] of Object.entries(extra)) {
+      if (PROXY_KEYS.some((name) => name.toLowerCase() === key.toLowerCase())) continue;
+      if (isWindows && key.toLowerCase() === "wslenv") continue;
       base[key] = value;
       wslForward.add(key);
     }
   }
+  if (isWindows) return base;
   const existingWslEnv = (base.WSLENV ?? "").split(":").filter(Boolean);
   const existingNames = new Set(existingWslEnv.map((entry) => entry.split("/")[0]));
   for (const key of wslForward) {
@@ -217,7 +226,19 @@ const SCREENSHOT_COMPRESS_THRESHOLD_BYTES = 120 * 1024;
 const SCREENSHOT_MAX_WIDTH = 1280;
 const SCREENSHOT_JPEG_QUALITY = 75;
 const SCREENSHOT_COMPRESS_TIMEOUT_MS = 2_000;
-const DEFAULT_IMAGE_PYTHON = "python3";
+const DEFAULT_IMAGE_PYTHON = isWindows ? "python.exe" : "python3";
+
+/**
+ * Interpreter used for the in-process JPEG re-compression of PNG screenshots.
+ * On Windows "python3" resolves to the Microsoft Store alias stub rather than a
+ * working interpreter, and absolute override paths use drive letters — so the
+ * existence guard must check any absolute path, not just POSIX-leading-slash ones.
+ */
+export function resolveImagePython(env: NodeJS.ProcessEnv = process.env): string | null {
+  const pyExe = env.GEMINI_WORKSPACE_IMAGE_PYTHON?.trim() || DEFAULT_IMAGE_PYTHON;
+  if (isAbsolute(pyExe) && !existsSync(pyExe)) return null;
+  return pyExe;
+}
 
 const PILLOW_COMPRESS_SCRIPT = [
   "import base64, io, json, sys",
@@ -238,8 +259,8 @@ const PILLOW_COMPRESS_SCRIPT = [
 ].join("\n");
 
 async function defaultCompressScreenshot(rawBytes: Buffer): Promise<CompressedScreenshot | null> {
-  const pyExe = process.env.GEMINI_WORKSPACE_IMAGE_PYTHON?.trim() || DEFAULT_IMAGE_PYTHON;
-  if (pyExe.startsWith("/") && !existsSync(pyExe)) return null;
+  const pyExe = resolveImagePython();
+  if (!pyExe) return null;
 
   return new Promise((resolve) => {
     let proc: ReturnType<typeof spawn>;
@@ -495,7 +516,10 @@ export class McpBackends {
     }
     for (const rt of this.runtimes) {
       if (rt.health === "disabled") continue;
-      if (rt.def.expose?.includes(name)) return rt;
+      // `deny` must hold even when no tools/list has populated the cache:
+      // otherwise a direct call for a denied (e.g. gateway-owned) name would be
+      // routed to this backend and executed behind its allow-list.
+      if (rt.def.expose?.includes(name) && !rt.def.deny?.includes(name)) return rt;
     }
     return undefined;
   }
@@ -668,8 +692,7 @@ export class McpBackends {
     if (def.transport === "stdio") {
       if (!def.command) throw new Error(`stdio backend "${def.id}" has no command`);
       return new StdioClientTransport({
-        command: def.command,
-        args: def.args ?? [],
+        ...resolveStdioInvocation(def.command, def.args ?? []),
         cwd: def.cwd,
         env: buildChildEnv(def.env),
         stderr: "pipe",
@@ -738,7 +761,10 @@ export class McpBackends {
     if (!client && !transport) return;
 
     log(`recycling backend "${rt.def.id}" (${reason})`);
-    // Graceful first: closing the client ends the child's stdin, which MCP
+    // On Windows take the tree down before the PID can disappear independently.
+    const pid = transport instanceof StdioClientTransport ? transport.pid : null;
+    if (isWindows && pid) terminateWindowsPid(pid);
+    // Graceful first elsewhere: closing the client ends the child's stdin, which MCP
     // servers treat as a normal shutdown and exit on their own.
     try {
       await withTimeout(client?.close() ?? Promise.resolve(), 5_000, `close(${rt.def.id})`);

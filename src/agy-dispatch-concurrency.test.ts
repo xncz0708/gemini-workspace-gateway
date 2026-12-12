@@ -7,6 +7,7 @@
  * dynamic import at the bottom.
  */
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,7 +37,15 @@ process.env.GEMINI_WORKSPACE_AGY_EXE = fake;
 process.env.GEMINI_WORKSPACE_AGY_TMP = dir;
 process.env.FAKE_AGY_SLEEP = "2";
 
-const { callAgyDispatchTool } = await import("./agy-dispatch.js");
+const { callAgyDispatchTool, _configureAgyDispatchForTests } = await import("./agy-dispatch.js");
+if (process.platform === "win32") {
+  const fixture = join(dir, "fake-agy.cjs");
+  writeFileSync(fixture, [
+    'if (process.argv[2] === "usage") { console.log(JSON.stringify({command:{data:{groups:[{name:"Gemini Models", buckets:[{remaining_fraction:0.69}]}]}}})); }',
+    'else setTimeout(() => console.log(JSON.stringify({conversation_id:"fake-conv",status:"SUCCESS",response:"ok",usage:{input_tokens:1}})), Number(process.env.FAKE_AGY_SLEEP || "2") * 1000);',
+  ].join("\n"));
+  _configureAgyDispatchForTests({ spawnCli: (_cmd, args, options) => spawn(process.execPath, [fixture, ...args], options) });
+}
 
 type ToolResult = Awaited<ReturnType<typeof callAgyDispatchTool>>;
 interface Body {
@@ -52,6 +61,7 @@ const body = (r: ToolResult): Body => JSON.parse(text(r)) as Body;
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 after(() => {
+  _configureAgyDispatchForTests({ spawnCli: undefined });
   rmSync(dir, { recursive: true, force: true });
 });
 

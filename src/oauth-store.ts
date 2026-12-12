@@ -3,6 +3,7 @@ import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/serv
 import { InvalidRequestError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { openDatabase, transaction, type DatabaseHandle } from "./db/client.js";
+import { SERVER_DISPLAY_NAME } from "./version.js";
 
 export interface PersistedAccessTokenRecord {
   clientId: string;
@@ -62,7 +63,7 @@ export class SqliteOAuthStore {
     allowedRedirectHosts: string[],
   ): OAuthClientInformationFull {
     if (!client.redirect_uris.every((uri) => redirectHostAllowed(String(uri), allowedRedirectHosts))) {
-      throw new InvalidRequestError("Client redirect_uri is not allowed for this Gemini Workspace server");
+      throw new InvalidRequestError(`Client redirect_uri is not allowed for this ${SERVER_DISPLAY_NAME} server`);
     }
 
     const now = Math.floor(Date.now() / 1000);

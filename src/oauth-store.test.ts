@@ -83,6 +83,9 @@ async function testDatabaseConfiguration(stateDir: string): Promise<void> {
   if (process.platform !== "win32") {
     assert.equal((await stat(stateDir)).mode & 0o777, 0o700);
     assert.equal((await stat(databasePath(stateDir))).mode & 0o777, 0o600);
+  } else {
+    assert.ok((await stat(stateDir)).isDirectory());
+    assert.ok((await stat(databasePath(stateDir))).isFile());
   }
 }
 

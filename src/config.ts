@@ -5,6 +5,8 @@ import type { LoggingConfig } from "./logger.js";
 import type { OAuthConfig } from "./oauth-provider.js";
 import { expandHomePath } from "./path-utils.js";
 import { canonicalScopes } from "./oauth-provider.js";
+import { configuredRoots, isWindows, toolsRestricted } from "./platform/paths.js";
+import { resolveNativeAgy } from "./platform/spawn-utils.js";
 import { loadGeminiWorkspaceFiles } from "./user-config.js";
 
 export interface AgyBridgeConfig {
@@ -44,6 +46,7 @@ export interface ServerConfig {
 }
 
 export function resolveDefaultAgyBin(env: NodeJS.ProcessEnv = process.env): string {
+  if (isWindows) return resolveNativeAgy(env);
   if (env.GEMINI_WORKSPACE_AGY_BIN?.trim()) {
     return resolve(expandHomePath(env.GEMINI_WORKSPACE_AGY_BIN));
   }
@@ -51,10 +54,12 @@ export function resolveDefaultAgyBin(env: NodeJS.ProcessEnv = process.env): stri
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  configuredRoots();
   const files = loadGeminiWorkspaceFiles(env);
   const stored = files.config;
   const stateDir = resolve(expandHomePath(stored.storage.stateDir));
   const host = stored.server.host;
+  if (toolsRestricted() && host !== "127.0.0.1") throw new Error("Restricted deployment requires server.host=127.0.0.1");
   const port = stored.server.port;
   const listenPortOverride = env.GEMINI_WORKSPACE_LISTEN_PORT ?? env.SYNREX_CORE_LISTEN_PORT;
   const listenPort = listenPortOverride !== undefined ? parseListenPort(listenPortOverride) : port;
@@ -92,7 +97,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
         : join(files.dir, "mcp_backends.json"),
     ),
   );
-  const backendsEnabled = env.GEMINI_WORKSPACE_BACKENDS_ENABLED === "0" ? false : true;
+  const backendsEnabled = !toolsRestricted() && env.GEMINI_WORKSPACE_BACKENDS_ENABLED !== "0";
 
   return {
     configDir: files.dir,
@@ -136,7 +141,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       configPath: backendsConfigPath,
     },
     codeMode: {
-      enabled: env.GEMINI_WORKSPACE_CODE_MODE === "0"
+      enabled: toolsRestricted() || env.GEMINI_WORKSPACE_CODE_MODE === "0"
         ? false
         : env.GEMINI_WORKSPACE_CODE_MODE === "1"
           ? true

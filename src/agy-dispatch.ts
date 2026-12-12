@@ -22,7 +22,10 @@
  *      `read_file(*)` allow-list is in place).
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { isWindows, scopedPath, toolsRestricted } from "./platform/paths.js";
+import { findWindowsExe, resolveNativeAgy } from "./platform/spawn-utils.js";
+import { terminateWindowsChild } from "./platform/process-tree.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -101,6 +104,7 @@ function resolveDefaultTmpPosix(): string {
 }
 
 function resolveAgyExe(env: NodeJS.ProcessEnv): string {
+  if (isWindows) return resolveNativeAgy(env);
   const override = env.GEMINI_WORKSPACE_AGY_EXE?.trim();
   if (override) return override;
   const winProfile = env.USERPROFILE?.trim();
@@ -117,7 +121,7 @@ function resolveAgyExe(env: NodeJS.ProcessEnv): string {
 function resolvePandocExe(env: NodeJS.ProcessEnv): string {
   const override = env.GEMINI_WORKSPACE_AGY_PANDOC?.trim();
   if (override) return override;
-  return DEFAULT_PANDOC_EXE;
+  return isWindows ? findWindowsExe("pandoc", env) ?? "pandoc.exe" : DEFAULT_PANDOC_EXE;
 }
 
 function resolveOptions(): DispatchOptions {
@@ -149,6 +153,7 @@ function toWindowsPath(path: string): string | undefined {
 }
 
 function toPosixMountPath(path: string): string | undefined {
+  if (isWindows) return /^[a-z]:[\\/]/i.test(path) ? path : undefined;
   if (/^\/mnt\/[a-z]\//i.test(path)) return path;
   const drive = /^([A-Za-z]):[\\/](.*)$/.exec(path);
   if (drive) return `/mnt/${(drive[1] ?? "d").toLowerCase()}/${(drive[2] ?? "").replace(/\\/g, "/")}`;
@@ -176,12 +181,16 @@ interface QuotaReading {
 let quotaCache: QuotaReading | undefined;
 let quotaInFlight: Promise<QuotaReading> | undefined;
 let nowFn: () => number = () => Date.now();
+type CliSpawner = (executable: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+let spawnCli: CliSpawner = spawn;
 
 export function _configureAgyDispatchForTests(opts?: {
   now?: () => number;
   resetQuota?: boolean;
   resetOptions?: boolean;
+  spawnCli?: CliSpawner;
 }): void {
+  if (opts && "spawnCli" in opts) spawnCli = opts.spawnCli ?? spawn;
   if (opts?.now) nowFn = opts.now;
   else if (opts && "now" in opts) nowFn = () => Date.now();
   if (opts?.resetQuota) {
@@ -209,7 +218,7 @@ function readQuotaOnce(options: DispatchOptions): Promise<QuotaReading> {
 
     let proc: ChildProcess;
     try {
-      proc = spawn(options.exe, ["usage", "--json"], {
+      proc = spawnCli(options.exe, ["usage", "--json"], {
         env: childEnv(),
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
@@ -222,7 +231,8 @@ function readQuotaOnce(options: DispatchOptions): Promise<QuotaReading> {
     let out = "";
     const timer = setTimeout(() => {
       try {
-        proc.kill("SIGKILL");
+        if (isWindows) terminateWindowsChild(proc);
+        else proc.kill("SIGKILL");
       } catch {
         /* already gone */
       }
@@ -466,6 +476,7 @@ export function isAgyDispatchTool(name: string): boolean {
 }
 
 export function agyDispatchToolDefinitions(): ExposedMcpTool[] {
+  if (toolsRestricted()) return [];
   return [
     {
       name: "dispatch_to_agy",
@@ -549,6 +560,7 @@ export function agyDispatchToolDefinitions(): ExposedMcpTool[] {
 }
 
 export function buildAgyDispatchInstructions(): string {
+  if (toolsRestricted()) return "";
   return [
     "ANTIGRAVITY DISPATCH (background): `dispatch_to_agy` hands a task to the official agy CLI and returns a job_id within ~1.5s; call `check_agy_task` right after (default `wait_s=25` long-polls automatically, no manual sleep needed).",
     "COST: these jobs spend the Antigravity quota — its own weekly and 5-hour buckets as printed by `agy usage`. That is a different pool from this Gemini conversation's quota; do not assume one reflects the other.",
@@ -608,8 +620,8 @@ function resolveDocxInputPosix(rawPath: string): string | undefined {
   const trimmed = rawPath.trim();
   if (!trimmed) return undefined;
   const mounted = toPosixMountPath(trimmed);
-  if (mounted) return mounted;
-  return isAbsolute(trimmed) ? trimmed : undefined;
+  if (mounted) return scopedPath(mounted);
+  return isAbsolute(trimmed) ? scopedPath(trimmed) : undefined;
 }
 
 function runPandocToPlain(
@@ -618,12 +630,12 @@ function runPandocToPlain(
   outPosix: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const isWindowsExe = /\.exe$/i.test(pandocExe);
+    const isWindowsExe = isWindows || /\.exe$/i.test(pandocExe);
     const inArg = isWindowsExe ? (toWindowsPath(inPosix) ?? inPosix) : inPosix;
     const outArg = isWindowsExe ? (toWindowsPath(outPosix) ?? outPosix) : outPosix;
     let proc: ChildProcess;
     try {
-      proc = spawn(pandocExe, [inArg, "-t", "plain", "-o", outArg], {
+      proc = spawnCli(pandocExe, [inArg, "-t", "plain", "-o", outArg], {
         env: childEnv(),
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
@@ -645,7 +657,8 @@ function runPandocToPlain(
 
     const timer = setTimeout(() => {
       try {
-        proc.kill("SIGKILL");
+        if (isWindows) terminateWindowsChild(proc);
+        else proc.kill("SIGKILL");
       } catch {
         /* ignore */
       }
@@ -656,7 +669,8 @@ function runPandocToPlain(
     proc.stderr?.on("data", (chunk: Buffer) => {
       if (stderr.length < 16 * 1024) stderr += chunk.toString("utf8");
     });
-    proc.on("error", (err) => finish(err));
+    proc.on("error", (err: NodeJS.ErrnoException) => finish(err.code === "ENOENT"
+      ? new Error("pandoc is not installed or not on PATH. Install it or send a plain-text attachment.") : err));
     proc.on("close", (code) => {
       if (code !== 0) {
         finish(new Error(`pandoc exited with code ${code ?? "null"}: ${stderr.trim() || "conversion failed"}`));
@@ -821,13 +835,16 @@ async function dispatchToAgy(args: Record<string, unknown>): Promise<AgyToolResu
   if (isExplicitPath(opts.exe) && !existsSync(opts.exe)) {
     return errorResult(
       `dispatch_to_agy: agy executable not found at ${opts.exe}. `
-      + "Set GEMINI_WORKSPACE_AGY_EXE to the agy / agy.exe path (as seen from WSL).",
+      + "Set GEMINI_WORKSPACE_AGY_BIN to the native agy executable path.",
     );
   }
 
   ensureTmpDir(opts);
 
-  const cwdPosix = (typeof args.cwd === "string" ? toPosixMountPath(args.cwd.trim()) : undefined) ?? opts.tmpDirPosix;
+  const requestedCwd = typeof args.cwd === "string" ? args.cwd.trim() : "";
+  const selectedCwd = requestedCwd ? toPosixMountPath(requestedCwd) : undefined;
+  if (isWindows && requestedCwd && !selectedCwd) return errorResult("dispatch_to_agy: cwd must be an absolute native Windows path");
+  const cwdPosix = selectedCwd ? scopedPath(selectedCwd) : opts.tmpDirPosix;
   const cwdWindows = toWindowsPath(cwdPosix) ?? opts.tmpDirWindows;
   const jobId = newJobId();
   const startedAt = Date.now();
@@ -899,7 +916,7 @@ async function dispatchToAgy(args: Record<string, unknown>): Promise<AgyToolResu
 
   let proc: ChildProcess;
   try {
-    proc = spawn(opts.exe, spawnArgs, {
+    proc = spawnCli(opts.exe, spawnArgs, {
       cwd: cwdPosix,
       env: childEnv(),
       windowsHide: true,
@@ -932,7 +949,8 @@ async function dispatchToAgy(args: Record<string, unknown>): Promise<AgyToolResu
     }
     setTimeout(() => {
       try {
-        proc.kill("SIGKILL");
+        if (isWindows) terminateWindowsChild(proc);
+        else proc.kill("SIGKILL");
       } catch {
         /* ignore */
       }
@@ -1072,6 +1090,7 @@ export async function callAgyDispatchTool(
   name: string,
   args: Record<string, unknown> | undefined,
 ): Promise<AgyToolResult> {
+  if (toolsRestricted()) return errorResult("Antigravity dispatch is disabled by the restricted deployment policy");
   const safeArgs = args ?? {};
   try {
     if (name === "dispatch_to_agy") return await dispatchToAgy(safeArgs);

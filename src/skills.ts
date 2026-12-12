@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { canonicalDirectoryKey, getHomeDir } from "./platform/paths.js";
 import { basename, join, resolve } from "node:path";
 import { expandHomePath } from "./path-utils.js";
 
@@ -20,7 +20,7 @@ const MAX_SKILLS_PROMPT_CHARS = 4_500;
 export function discoverLocalSkills(config: SkillsDiscoveryConfig): DiscoveredSkill[] {
   if (!config.enabled) return [];
 
-  const home = homedir();
+  const home = getHomeDir();
   const candidates = [
     ...config.paths.map((p) => resolve(expandHomePath(p))),
     join(home, ".agents", "skills"),
@@ -33,11 +33,11 @@ export function discoverLocalSkills(config: SkillsDiscoveryConfig): DiscoveredSk
   const skillsByName = new Map<string, DiscoveredSkill>();
 
   for (const root of candidates) {
-    if (!existsSync(root) || visitedDirs.has(root)) continue;
-    visitedDirs.add(root);
-
     let entries: string[];
     try {
+      const realRoot = canonicalDirectoryKey(root);
+      if (visitedDirs.has(realRoot)) continue;
+      visitedDirs.add(realRoot);
       entries = readdirSync(root).sort();
     } catch {
       continue;
@@ -48,6 +48,9 @@ export function discoverLocalSkills(config: SkillsDiscoveryConfig): DiscoveredSk
       const skillDir = join(root, entry);
       try {
         if (!statSync(skillDir).isDirectory()) continue;
+        const realDir = canonicalDirectoryKey(skillDir);
+        if (visitedDirs.has(realDir)) continue;
+        visitedDirs.add(realDir);
       } catch {
         continue;
       }

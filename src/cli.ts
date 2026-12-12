@@ -18,7 +18,7 @@ import {
   writeGeminiWorkspaceAuth,
   writeGeminiWorkspaceConfig,
 } from "./user-config.js";
-import { GEMINI_WORKSPACE_VERSION } from "./version.js";
+import { GEMINI_WORKSPACE_VERSION, SERVER_NAME } from "./version.js";
 
 type Command =
   | "serve"
@@ -136,7 +136,7 @@ async function runDoctor(): Promise<void> {
 
   if (existsSync(config.agy.bin)) {
     try {
-      const agyVersion = execFileSync(config.agy.bin, ["--version"], { encoding: "utf8" }).trim();
+      const agyVersion = execFileSync(config.agy.bin, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 5000 }).trim();
       console.log(`agy binary:      ${config.agy.bin} (v${agyVersion}; native engine active)`);
     } catch {
       console.log(`agy binary:      ${config.agy.bin} (native engine active)`);
@@ -201,7 +201,7 @@ function runConfigCommand(args: string[]): void {
 function printHelp(): void {
   console.log(
     [
-      "gemini-workspace — Gemini Web AGY MCP Bridge",
+      `${SERVER_NAME} — Gemini Web AGY MCP Bridge`,
       "",
       "Commands:",
       "  gemini-workspace serve              Start the OAuth + AGY MCP bridge server",
