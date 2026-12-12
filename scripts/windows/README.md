@@ -7,6 +7,12 @@ change files in the work area. Choose a dedicated, disposable data/workspace
 folder, not a startup script, profile, service checkout, or secrets directory.
 This is not an OS sandbox and is not safe to expose through a reverse proxy.
 
+The gateway's user-facing display name (consent page, dashboard titles,
+`/healthz`, serverInfo) defaults to **Windows Gateway**. To change it, set the
+plain process environment variable **GEMINI_WORKSPACE_SERVER_NAME** to a
+non-empty value before starting the gateway; it is deliberately not an `.env`
+key, which the profile preflight would refuse as unrecognised.
+
 ## Prepare once, as the owner
 
 1. Build the native port with Node >=22.19 and <27 and its pinned pnpm version.

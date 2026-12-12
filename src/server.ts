@@ -32,7 +32,7 @@ import { SingleUserOAuthProvider } from "./oauth-provider.js";
 import { shutdownHttpServer } from "./server-shutdown.js";
 import { discoverLocalSkills, formatSkillsForInstructions } from "./skills.js";
 import { filterToolsForExposure, withToolAnnotations } from "./tool-annotations.js";
-import { GEMINI_WORKSPACE_VERSION } from "./version.js";
+import { GEMINI_WORKSPACE_VERSION, SERVER_DISPLAY_NAME } from "./version.js";
 
 export interface RunningServer {
   app: express.Express;
@@ -101,7 +101,7 @@ export async function createServer(
     resource: resourceServerUrl.href,
     authorization_servers: [oauthMetadata.issuer],
     scopes_supported: config.oauth.scopes,
-    resource_name: "Gemini Workspace",
+    resource_name: SERVER_DISPLAY_NAME,
   };
 
   // Google's OAuth client compares the issuer string exactly and does not
@@ -256,7 +256,7 @@ export async function createServer(
       baseUrl: new URL(config.publicBaseUrl),
       resourceServerUrl,
       scopesSupported: config.oauth.scopes,
-      resourceName: "Gemini Workspace",
+      resourceName: SERVER_DISPLAY_NAME,
       clientRegistrationOptions: { clientSecretExpirySeconds: 0 },
     }),
   );
@@ -275,7 +275,7 @@ export async function createServer(
   app.get("/healthz", (_req, res) => {
     res.json({
       ok: true,
-      name: "gemini-workspace",
+      name: SERVER_DISPLAY_NAME,
       version: GEMINI_WORKSPACE_VERSION,
       activeSessions: bridge.activeSessionCount(),
       skillsCount: discoveredSkills.length,
@@ -326,7 +326,7 @@ export async function createServer(
       });
 
       const mcpServer = new Server(
-        { name: "gemini-workspace", version: GEMINI_WORKSPACE_VERSION },
+        { name: SERVER_DISPLAY_NAME, version: GEMINI_WORKSPACE_VERSION },
         {
           capabilities: { tools: {} },
           instructions,

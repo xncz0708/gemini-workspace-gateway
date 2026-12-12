@@ -17,7 +17,7 @@ import {
 } from "./mcp-backends.js";
 import { discoverLocalSkills, formatSkillsForInstructions } from "./skills.js";
 import { filterToolsForExposure, withToolAnnotations } from "./tool-annotations.js";
-import { GEMINI_WORKSPACE_VERSION } from "./version.js";
+import { GEMINI_WORKSPACE_VERSION, SERVER_DISPLAY_NAME } from "./version.js";
 
 export interface StdioServerOptions {
   config: ServerConfig;
@@ -60,7 +60,7 @@ export function createStdioMcpServer(options: StdioServerOptions): Server {
   });
 
   const server = new Server(
-    { name: "gemini-workspace", version: GEMINI_WORKSPACE_VERSION },
+    { name: SERVER_DISPLAY_NAME, version: GEMINI_WORKSPACE_VERSION },
     { capabilities: { tools: {} }, instructions },
   );
 

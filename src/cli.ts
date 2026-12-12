@@ -18,7 +18,7 @@ import {
   writeGeminiWorkspaceAuth,
   writeGeminiWorkspaceConfig,
 } from "./user-config.js";
-import { GEMINI_WORKSPACE_VERSION } from "./version.js";
+import { GEMINI_WORKSPACE_VERSION, SERVER_DISPLAY_NAME } from "./version.js";
 
 type Command =
   | "serve"
@@ -201,7 +201,7 @@ function runConfigCommand(args: string[]): void {
 function printHelp(): void {
   console.log(
     [
-      "gemini-workspace — Gemini Web AGY MCP Bridge",
+      `${SERVER_DISPLAY_NAME} — Gemini Web AGY MCP Bridge`,
       "",
       "Commands:",
       "  gemini-workspace serve              Start the OAuth + AGY MCP bridge server",
