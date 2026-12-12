@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { McpBackends, maybeCompressScreenshotResult } from "./mcp-backends.js";
+import { isWindows } from "./platform/paths.js";
+import { McpBackends, maybeCompressScreenshotResult, resolveImagePython } from "./mcp-backends.js";
 
 test("passes through screenshots <= 120 KB untouched", async () => {
   const smallPng = Buffer.alloc(64 * 1024, 0x41).toString("base64");
@@ -114,4 +115,38 @@ test("config/mcp_backends.example.json parses with 3600000ms idleRecycleMs and 1
   assert.equal(loaded.idleRecycleMs, 3600000);
   assert.equal(loaded.definitions.length, 1);
   assert.equal(loaded.definitions[0]!.expose?.length, 14);
+});
+
+test("deny holds on direct calls before any tools/list (gateway-owned names not hijacked)", async () => {
+  const backends = new McpBackends({
+    definitions: [
+      {
+        id: "desktop-bridge",
+        enabled: true,
+        transport: "stdio",
+        command: "C:\\definitely-missing\\python.exe",
+        expose: ["read_file", "take_screenshot"],
+        deny: ["read_file"],
+      },
+    ],
+  });
+  assert.equal(backends.owns("read_file"), false);
+  const denied = await backends.callTool("read_file", {});
+  assert.equal(denied.isError, true);
+  assert.match(denied.content[0]!.text, /Unknown backend tool/);
+  // Allowed names still route to the backend through the expose fallback.
+  assert.equal(backends.owns("take_screenshot"), true);
+});
+
+test("resolveImagePython defaults to a Windows executable name and rejects missing absolute overrides", () => {
+  const py = resolveImagePython();
+  if (isWindows) {
+    assert.equal(py, "python.exe");
+    assert.equal(resolveImagePython({ GEMINI_WORKSPACE_IMAGE_PYTHON: "C:\\definitely-missing\\python.exe" }), null);
+    // An existing absolute path survives the existence guard and is trimmed.
+    assert.equal(resolveImagePython({ GEMINI_WORKSPACE_IMAGE_PYTHON: ` ${process.execPath} ` }), process.execPath);
+  } else {
+    assert.equal(py, "python3");
+    assert.equal(resolveImagePython({ GEMINI_WORKSPACE_IMAGE_PYTHON: "/definitely-missing/python3" }), null);
+  }
 });

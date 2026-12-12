@@ -28,6 +28,7 @@ import { isWindows } from "./platform/paths.js";
 import { resolveStdioInvocation } from "./platform/spawn-utils.js";
 import { terminateWindowsPid } from "./platform/process-tree.js";
 import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 
 /** A tool as published to the gateway's MCP clients. */
 export interface ExposedBackendTool {
@@ -225,7 +226,19 @@ const SCREENSHOT_COMPRESS_THRESHOLD_BYTES = 120 * 1024;
 const SCREENSHOT_MAX_WIDTH = 1280;
 const SCREENSHOT_JPEG_QUALITY = 75;
 const SCREENSHOT_COMPRESS_TIMEOUT_MS = 2_000;
-const DEFAULT_IMAGE_PYTHON = "python3";
+const DEFAULT_IMAGE_PYTHON = isWindows ? "python.exe" : "python3";
+
+/**
+ * Interpreter used for the in-process JPEG re-compression of PNG screenshots.
+ * On Windows "python3" resolves to the Microsoft Store alias stub rather than a
+ * working interpreter, and absolute override paths use drive letters — so the
+ * existence guard must check any absolute path, not just POSIX-leading-slash ones.
+ */
+export function resolveImagePython(env: NodeJS.ProcessEnv = process.env): string | null {
+  const pyExe = env.GEMINI_WORKSPACE_IMAGE_PYTHON?.trim() || DEFAULT_IMAGE_PYTHON;
+  if (isAbsolute(pyExe) && !existsSync(pyExe)) return null;
+  return pyExe;
+}
 
 const PILLOW_COMPRESS_SCRIPT = [
   "import base64, io, json, sys",
@@ -246,8 +259,8 @@ const PILLOW_COMPRESS_SCRIPT = [
 ].join("\n");
 
 async function defaultCompressScreenshot(rawBytes: Buffer): Promise<CompressedScreenshot | null> {
-  const pyExe = process.env.GEMINI_WORKSPACE_IMAGE_PYTHON?.trim() || DEFAULT_IMAGE_PYTHON;
-  if (pyExe.startsWith("/") && !existsSync(pyExe)) return null;
+  const pyExe = resolveImagePython();
+  if (!pyExe) return null;
 
   return new Promise((resolve) => {
     let proc: ReturnType<typeof spawn>;
@@ -503,7 +516,10 @@ export class McpBackends {
     }
     for (const rt of this.runtimes) {
       if (rt.health === "disabled") continue;
-      if (rt.def.expose?.includes(name)) return rt;
+      // `deny` must hold even when no tools/list has populated the cache:
+      // otherwise a direct call for a denied (e.g. gateway-owned) name would be
+      // routed to this backend and executed behind its allow-list.
+      if (rt.def.expose?.includes(name) && !rt.def.deny?.includes(name)) return rt;
     }
     return undefined;
   }
