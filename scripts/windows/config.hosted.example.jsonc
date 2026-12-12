@@ -1,0 +1,6 @@
+{
+  "configVersion": 1,
+  "server": {"host":"127.0.0.1","port":7676,"publicBaseUrl":"https://your-node.example.ts.net","allowedHosts":[],"trustProxy":"loopback"},
+  "storage": {"stateDir":"~/.gemini-workspace/state"},
+  "logging": {"level":"info","format":"json","requests":true,"toolCalls":true,"shellCommands":false,"assets":false}
+}
